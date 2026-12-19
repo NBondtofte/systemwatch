@@ -6,312 +6,524 @@
         xmlns:local="clr-namespace:SystemWatch.Desktop"
         xmlns:converters="clr-namespace:SystemWatch.Desktop.Converters"
         mc:Ignorable="d"
-        Title="SystemWatch - Machine Management" Height="700" Width="1100"
+        Title="SystemWatch" Height="800" Width="1300"
         WindowStartupLocation="CenterScreen"
-        Background="#1e1e2e">
+        Background="#0f1117">
     <Window.Resources>
         <converters:StatusToColorConverter x:Key="StatusToColorConverter"/>
         <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
 
         <Style x:Key="HeaderText" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="#cdd6f4"/>
-            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="Foreground" Value="#e1e4eb"/>
+            <Setter Property="FontSize" Value="13"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
         </Style>
         <Style x:Key="ValueText" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="#a6adc8"/>
+            <Setter Property="Foreground" Value="#8b8fa3"/>
             <Setter Property="FontSize" Value="13"/>
         </Style>
+
+        <!-- Card style -->
+        <Style x:Key="StatCard" TargetType="Border">
+            <Setter Property="Background" Value="#1a1d27"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="20,16"/>
+            <Setter Property="Margin" Value="0,0,12,0"/>
+        </Style>
+
+        <!-- Button styles -->
         <Style x:Key="ActionButton" TargetType="Button">
-            <Setter Property="Background" Value="#45475a"/>
-            <Setter Property="Foreground" Value="#cdd6f4"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Padding" Value="12,6"/>
-            <Setter Property="Margin" Value="4"/>
+            <Setter Property="Background" Value="#2a2d3a"/>
+            <Setter Property="Foreground" Value="#e1e4eb"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush" Value="#363a4a"/>
+            <Setter Property="Padding" Value="14,7"/>
+            <Setter Property="Margin" Value="0,0,8,0"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Border Background="{TemplateBinding Background}"
-                                CornerRadius="4"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6"
                                 Padding="{TemplateBinding Padding}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Background" Value="#585b70"/>
+                                <Setter Property="Background" Value="#363a4a"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource ActionButton}">
+            <Setter Property="Background" Value="#3b82f6"/>
+            <Setter Property="Foreground" Value="#ffffff"/>
+            <Setter Property="BorderBrush" Value="#3b82f6"/>
+        </Style>
+        <Style x:Key="SuccessButton" TargetType="Button" BasedOn="{StaticResource ActionButton}">
+            <Setter Property="Background" Value="#22c55e"/>
+            <Setter Property="Foreground" Value="#ffffff"/>
+            <Setter Property="BorderBrush" Value="#22c55e"/>
+        </Style>
+        <Style x:Key="DangerButton" TargetType="Button" BasedOn="{StaticResource ActionButton}">
+            <Setter Property="Background" Value="#ef4444"/>
+            <Setter Property="Foreground" Value="#ffffff"/>
+            <Setter Property="BorderBrush" Value="#ef4444"/>
+        </Style>
+        <Style x:Key="WarningButton" TargetType="Button" BasedOn="{StaticResource ActionButton}">
+            <Setter Property="Background" Value="#f59e0b"/>
+            <Setter Property="Foreground" Value="#1a1d27"/>
+            <Setter Property="BorderBrush" Value="#f59e0b"/>
+        </Style>
+
+        <!-- NavButton -->
+        <Style x:Key="NavButton" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#6b7080"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Margin" Value="0,2"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="NavBorder" Background="Transparent" CornerRadius="6" Padding="12,10" Margin="6,1">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="NavIcon" Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"
+                                           FontSize="14" Width="22" Foreground="{TemplateBinding Foreground}" VerticalAlignment="Center"/>
+                                <ContentPresenter VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="NavBorder" Property="Background" Value="#1e2130"/>
+                                <Setter Property="Foreground" Value="#e1e4eb"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="NavBorder" Property="Background" Value="#16181f"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- DataGrid style -->
+        <Style x:Key="StyledGrid" TargetType="DataGrid">
+            <Setter Property="AutoGenerateColumns" Value="False"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="RowBackground" Value="#12141c"/>
+            <Setter Property="AlternatingRowBackground" Value="#0f1117"/>
+            <Setter Property="Foreground" Value="#c8ccd6"/>
+            <Setter Property="GridLinesVisibility" Value="Horizontal"/>
+            <Setter Property="HorizontalGridLinesBrush" Value="#1e2130"/>
+            <Setter Property="IsReadOnly" Value="True"/>
+            <Setter Property="HeadersVisibility" Value="Column"/>
+            <Setter Property="CanUserSortColumns" Value="True"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="RowHeight" Value="36"/>
+        </Style>
+        <Style x:Key="GridHeader" TargetType="DataGridColumnHeader">
+            <Setter Property="Background" Value="#1a1d27"/>
+            <Setter Property="Foreground" Value="#6b7080"/>
+            <Setter Property="Padding" Value="12,8"/>
+            <Setter Property="BorderThickness" Value="0,0,0,1"/>
+            <Setter Property="BorderBrush" Value="#2a2d3a"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
     </Window.Resources>
 
     <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="50"/>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="25"/>
-        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="200"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
 
-        <!-- Header -->
-        <Border Grid.Row="0" Background="#181825" Padding="15,0">
-            <Grid>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="SystemWatch" FontSize="20" FontWeight="Bold" Foreground="#89b4fa" VerticalAlignment="Center"/>
-                    <TextBlock Text=" | Machine Management" FontSize="14" Foreground="#6c7086" VerticalAlignment="Center" Margin="5,2,0,0"/>
+        <!-- Left Sidebar -->
+        <Border Grid.Column="0" Background="#12141c" BorderBrush="#1e2130" BorderThickness="0,0,1,0">
+            <DockPanel>
+                <!-- Logo -->
+                <Border DockPanel.Dock="Top" Padding="16,16,16,20">
+                    <StackPanel>
+                        <TextBlock Text="SystemWatch" FontSize="18" FontWeight="Bold" Foreground="#3b82f6"/>
+                        <TextBlock Text="Machine Management" FontSize="10" Foreground="#4b5060" Margin="0,2,0,0"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Server status -->
+                <Border DockPanel.Dock="Top" Padding="18,0,18,16">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Width="7" Height="7" x:Name="ServerDot" Fill="#f59e0b" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBlock x:Name="ServerStatusText" Text="Starting..." Foreground="#6b7080" FontSize="11"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <Border DockPanel.Dock="Top" Height="1" Background="#1e2130" Margin="16,0"/>
+
+                <!-- Navigation -->
+                <StackPanel DockPanel.Dock="Top" Margin="0,8,0,0">
+                    <RadioButton x:Name="NavDashboard" Style="{StaticResource NavButton}" Tag="&#x25A0; " Content="Dashboard"
+                                 IsChecked="True" Checked="Nav_Checked" GroupName="Nav"/>
+                    <RadioButton x:Name="NavMachines" Style="{StaticResource NavButton}" Tag="&#x25CF; " Content="Machines"
+                                 Checked="Nav_Checked" GroupName="Nav"/>
+                    <RadioButton x:Name="NavUpdates" Style="{StaticResource NavButton}" Tag="&#x25B2; " Content="OS Updates"
+                                 Checked="Nav_Checked" GroupName="Nav"/>
+                    <RadioButton x:Name="NavSoftware" Style="{StaticResource NavButton}" Tag="&#x25C6; " Content="Software"
+                                 Checked="Nav_Checked" GroupName="Nav"/>
+                    <RadioButton x:Name="NavOtel" Style="{StaticResource NavButton}" Tag="&#x2699; " Content="OTel Collector"
+                                 Checked="Nav_Checked" GroupName="Nav"/>
                 </StackPanel>
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <TextBlock Text="Server:" Foreground="#6c7086" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                    <TextBlock x:Name="ServerStatusText" Text="Starting..." Foreground="#f9e2af" VerticalAlignment="Center" Margin="0,0,15,0"/>
-                    <Button Content="Update Agent" Style="{StaticResource ActionButton}"
-                            Background="#f9e2af" Foreground="#1e1e2e" Click="UpdateAgent_Click"/>
-                    <Button Content="Refresh" Style="{StaticResource ActionButton}" Click="RefreshButton_Click"/>
-                </StackPanel>
-            </Grid>
+
+                <!-- Machine list in sidebar -->
+                <Border DockPanel.Dock="Top" Margin="0,12,0,0">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Top" Height="1" Background="#1e2130" Margin="16,0"/>
+                        <TextBlock DockPanel.Dock="Top" Text="DEVICES" FontSize="10" FontWeight="Bold" Foreground="#4b5060"
+                                   Margin="18,12,0,6"/>
+                        <ListBox x:Name="MachineList"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 SelectionChanged="MachineList_SelectionChanged"
+                                 Foreground="#c8ccd6"
+                                 Padding="6,0">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Margin="2,3">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Ellipse Width="8" Height="8"
+                                                     Fill="{Binding Status, Converter={StaticResource StatusToColorConverter}}"
+                                                     VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                            <TextBlock Text="{Binding Hostname}" FontSize="12" FontWeight="Medium" Foreground="#c8ccd6"/>
+                                        </StackPanel>
+                                        <TextBlock Margin="16,1,0,0" FontSize="10" Foreground="#4b5060">
+                                            <Run Text="{Binding OsType}"/>
+                                            <Run Text=" · "/>
+                                            <Run Text="{Binding IpAddress}"/>
+                                        </TextBlock>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="Background" Value="Transparent"/>
+                                    <Setter Property="Padding" Value="6,2"/>
+                                    <Setter Property="Margin" Value="0"/>
+                                    <Style.Triggers>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter Property="Background" Value="#1e2130"/>
+                                        </Trigger>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter Property="Background" Value="#16181f"/>
+                                        </Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                        </ListBox>
+                    </DockPanel>
+                </Border>
+            </DockPanel>
         </Border>
 
         <!-- Main Content -->
-        <Grid Grid.Row="1">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="300"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
+        <Grid Grid.Column="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="56"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="28"/>
+            </Grid.RowDefinitions>
 
-            <!-- Machine List -->
-            <Border Grid.Column="0" Background="#181825" Margin="5" CornerRadius="8">
-                <DockPanel>
-                    <TextBlock DockPanel.Dock="Top" Text="Machines" Style="{StaticResource HeaderText}" Margin="10"/>
-                    <ListBox x:Name="MachineList"
-                             Background="Transparent"
-                             BorderThickness="0"
-                             SelectionChanged="MachineList_SelectionChanged"
-                             Foreground="#cdd6f4">
-                        <ListBox.ItemTemplate>
-                            <DataTemplate>
-                                <StackPanel Margin="5">
-                                    <StackPanel Orientation="Horizontal">
-                                        <Ellipse Width="10" Height="10"
-                                                 Fill="{Binding Status, Converter={StaticResource StatusToColorConverter}}"
-                                                 VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                        <TextBlock Text="{Binding Hostname}" FontWeight="SemiBold" FontSize="14" Foreground="#cdd6f4"/>
-                                    </StackPanel>
-                                    <TextBlock Margin="18,2,0,0" FontSize="11" Foreground="#6c7086">
-                                        <Run Text="{Binding OsType}"/>
-                                        <Run Text=" | "/>
-                                        <Run Text="{Binding IpAddress}"/>
-                                    </TextBlock>
-                                </StackPanel>
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                        <ListBox.ItemContainerStyle>
-                            <Style TargetType="ListBoxItem">
-                                <Setter Property="Background" Value="Transparent"/>
-                                <Setter Property="Padding" Value="5"/>
-                                <Style.Triggers>
-                                    <Trigger Property="IsSelected" Value="True">
-                                        <Setter Property="Background" Value="#313244"/>
-                                    </Trigger>
-                                    <Trigger Property="IsMouseOver" Value="True">
-                                        <Setter Property="Background" Value="#292938"/>
-                                    </Trigger>
-                                </Style.Triggers>
-                            </Style>
-                        </ListBox.ItemContainerStyle>
-                    </ListBox>
-                </DockPanel>
+            <!-- Top bar -->
+            <Border Grid.Row="0" Background="#12141c" BorderBrush="#1e2130" BorderThickness="0,0,0,1" Padding="24,0">
+                <Grid>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock x:Name="PageTitle" Text="Dashboard" FontSize="16" FontWeight="SemiBold" Foreground="#e1e4eb"/>
+                        <TextBlock x:Name="PageSubtitle" Text=" — System Overview" FontSize="14" Foreground="#4b5060" Margin="4,1,0,0"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button Content="Deploy Agent" Style="{StaticResource WarningButton}" Click="UpdateAgent_Click"/>
+                        <Button Content="Refresh" Style="{StaticResource ActionButton}" Click="RefreshButton_Click"/>
+                    </StackPanel>
+                </Grid>
             </Border>
 
-            <!-- Detail Panel -->
-            <TabControl Grid.Column="1" Margin="0,5,5,5" Background="#181825" BorderThickness="0"
-                        Foreground="#cdd6f4" x:Name="DetailTabs">
-                <TabControl.Resources>
-                    <Style TargetType="TabItem">
-                        <Setter Property="Background" Value="#181825"/>
-                        <Setter Property="Foreground" Value="#6c7086"/>
-                        <Setter Property="Padding" Value="12,6"/>
-                        <Setter Property="Template">
-                            <Setter.Value>
-                                <ControlTemplate TargetType="TabItem">
-                                    <Border x:Name="Border" Background="{TemplateBinding Background}"
-                                            CornerRadius="4,4,0,0" Padding="{TemplateBinding Padding}" Margin="2,0">
-                                        <ContentPresenter ContentSource="Header"/>
-                                    </Border>
-                                    <ControlTemplate.Triggers>
-                                        <Trigger Property="IsSelected" Value="True">
-                                            <Setter TargetName="Border" Property="Background" Value="#313244"/>
-                                            <Setter Property="Foreground" Value="#89b4fa"/>
-                                        </Trigger>
-                                    </ControlTemplate.Triggers>
-                                </ControlTemplate>
-                            </Setter.Value>
-                        </Setter>
-                    </Style>
-                </TabControl.Resources>
+            <!-- Page content -->
+            <Grid Grid.Row="1">
+                <!-- Dashboard Page -->
+                <Grid x:Name="DashboardPage" Margin="24,20">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
 
-                <!-- Overview Tab -->
-                <TabItem Header="Overview">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto">
-                        <StackPanel Margin="15" x:Name="OverviewPanel">
-                            <TextBlock Text="Select a machine to view details" Style="{StaticResource ValueText}"/>
-                        </StackPanel>
-                    </ScrollViewer>
-                </TabItem>
-
-                <!-- Software Tab -->
-                <TabItem Header="Installed Software">
-                    <DockPanel>
-                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="10">
-                            <TextBox x:Name="SoftwareSearch" Width="250" Background="#313244"
-                                     Foreground="#cdd6f4" BorderThickness="1" BorderBrush="#45475a"
-                                     Padding="8,4" VerticalContentAlignment="Center"
-                                     TextChanged="SoftwareSearch_TextChanged"/>
-                            <TextBlock Text="  Search software..." Foreground="#6c7086" VerticalAlignment="Center" IsHitTestVisible="False"
-                                       Margin="-245,0,0,0" x:Name="SearchPlaceholder"/>
-                        </StackPanel>
-                        <DataGrid x:Name="SoftwareGrid" AutoGenerateColumns="False"
-                                  Background="Transparent" BorderThickness="0"
-                                  RowBackground="#1e1e2e" AlternatingRowBackground="#181825"
-                                  Foreground="#cdd6f4" GridLinesVisibility="Horizontal"
-                                  HorizontalGridLinesBrush="#313244" IsReadOnly="True"
-                                  HeadersVisibility="Column" CanUserSortColumns="True">
-                            <DataGrid.ColumnHeaderStyle>
-                                <Style TargetType="DataGridColumnHeader">
-                                    <Setter Property="Background" Value="#313244"/>
-                                    <Setter Property="Foreground" Value="#89b4fa"/>
-                                    <Setter Property="Padding" Value="8,4"/>
-                                    <Setter Property="BorderThickness" Value="0"/>
-                                </Style>
-                            </DataGrid.ColumnHeaderStyle>
-                            <DataGrid.Columns>
-                                <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*"/>
-                                <DataGridTextColumn Header="Version" Binding="{Binding Version}" Width="150"/>
-                                <DataGridTextColumn Header="Publisher" Binding="{Binding Publisher}" Width="200"/>
-                                <DataGridTextColumn Header="Install Date" Binding="{Binding InstallDate}" Width="100"/>
-                            </DataGrid.Columns>
-                        </DataGrid>
-                    </DockPanel>
-                </TabItem>
-
-                <!-- OS Updates Tab -->
-                <TabItem Header="OS Updates">
-                    <DockPanel>
-                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="10">
-                            <Button Content="Install Selected" Style="{StaticResource ActionButton}"
-                                    Background="#89b4fa" Foreground="#1e1e2e" Click="InstallSelectedUpdates_Click"/>
-                            <Button Content="Install All Updates" Style="{StaticResource ActionButton}"
-                                    Background="#a6e3a1" Foreground="#1e1e2e" Click="InstallUpdates_Click"/>
-                            <TextBlock x:Name="UpdateSelectionCount" Foreground="#6c7086" VerticalAlignment="Center" Margin="10,0,0,0" FontSize="12"/>
-                        </StackPanel>
-                        <DataGrid x:Name="UpdatesGrid" AutoGenerateColumns="False"
-                                  Background="Transparent" BorderThickness="0"
-                                  RowBackground="#1e1e2e" AlternatingRowBackground="#181825"
-                                  Foreground="#cdd6f4" GridLinesVisibility="Horizontal"
-                                  HorizontalGridLinesBrush="#313244"
-                                  HeadersVisibility="Column"
-                                  CanUserSortColumns="True"
-                                  SelectionMode="Extended" SelectionUnit="FullRow">
-                            <DataGrid.ColumnHeaderStyle>
-                                <Style TargetType="DataGridColumnHeader">
-                                    <Setter Property="Background" Value="#313244"/>
-                                    <Setter Property="Foreground" Value="#89b4fa"/>
-                                    <Setter Property="Padding" Value="8,4"/>
-                                    <Setter Property="BorderThickness" Value="0"/>
-                                </Style>
-                            </DataGrid.ColumnHeaderStyle>
-                            <DataGrid.Columns>
-                                <DataGridCheckBoxColumn Header="" Binding="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="40">
-                                    <DataGridCheckBoxColumn.ElementStyle>
-                                        <Style TargetType="CheckBox">
-                                            <Setter Property="HorizontalAlignment" Value="Center"/>
-                                            <Setter Property="IsHitTestVisible" Value="True"/>
-                                        </Style>
-                                    </DataGridCheckBoxColumn.ElementStyle>
-                                    <DataGridCheckBoxColumn.EditingElementStyle>
-                                        <Style TargetType="CheckBox">
-                                            <Setter Property="HorizontalAlignment" Value="Center"/>
-                                        </Style>
-                                    </DataGridCheckBoxColumn.EditingElementStyle>
-                                </DataGridCheckBoxColumn>
-                                <DataGridTextColumn Header="Title" Binding="{Binding Title}" Width="*" IsReadOnly="True"/>
-                                <DataGridTextColumn Header="Severity" Binding="{Binding Severity}" Width="120" IsReadOnly="True"/>
-                                <DataGridTextColumn Header="KB Article" Binding="{Binding KbArticle}" Width="120" IsReadOnly="True"/>
-                            </DataGrid.Columns>
-                        </DataGrid>
-                    </DockPanel>
-                </TabItem>
-
-                <!-- OTel Collector Tab -->
-                <TabItem Header="OTel Collector">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto">
-                        <StackPanel Margin="15" x:Name="OtelPanel">
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,15">
-                                <ComboBox x:Name="OtelVersionCombo" Width="180" Margin="0,0,8,0"
-                                          Background="#313244" Foreground="#1e1e2e"
-                                          BorderBrush="#45475a" Padding="8,4"
-                                          VerticalContentAlignment="Center"/>
-                                <Button x:Name="OtelInstallButton" Content="Install Collector" Style="{StaticResource ActionButton}"
-                                        Background="#f9e2af" Foreground="#1e1e2e" Click="InstallOtel_Click"/>
-                                <Button Content="Update Collector" Style="{StaticResource ActionButton}"
-                                        Background="#89b4fa" Foreground="#1e1e2e" Click="UpdateOtel_Click"/>
-                                <Button Content="Save Config" Style="{StaticResource ActionButton}"
-                                        Background="#a6e3a1" Foreground="#1e1e2e" Click="SaveOtelConfig_Click"/>
-                                <Button Content="Start Service" Style="{StaticResource ActionButton}"
-                                        Background="#a6e3a1" Foreground="#1e1e2e" Click="StartOtel_Click"/>
-                                <Button Content="Stop Service" Style="{StaticResource ActionButton}"
-                                        Background="#f38ba8" Foreground="#1e1e2e" Click="StopOtel_Click"/>
-                                <Button Content="Restart Service" Style="{StaticResource ActionButton}" Click="RestartOtel_Click"/>
+                    <!-- Stat cards row -->
+                    <UniformGrid Grid.Row="0" Columns="5" Margin="0,0,0,20">
+                        <Border Style="{StaticResource StatCard}">
+                            <StackPanel>
+                                <TextBlock Text="Total Devices" FontSize="11" Foreground="#6b7080" Margin="0,0,0,6"/>
+                                <TextBlock x:Name="StatTotalMachines" Text="0" FontSize="28" FontWeight="Bold" Foreground="#e1e4eb"/>
                             </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource StatCard}">
+                            <StackPanel>
+                                <TextBlock Text="Online" FontSize="11" Foreground="#6b7080" Margin="0,0,0,6"/>
+                                <TextBlock x:Name="StatOnline" Text="0" FontSize="28" FontWeight="Bold" Foreground="#22c55e"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource StatCard}">
+                            <StackPanel>
+                                <TextBlock Text="Offline" FontSize="11" Foreground="#6b7080" Margin="0,0,0,6"/>
+                                <TextBlock x:Name="StatOffline" Text="0" FontSize="28" FontWeight="Bold" Foreground="#ef4444"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource StatCard}">
+                            <StackPanel>
+                                <TextBlock Text="Pending Updates" FontSize="11" Foreground="#6b7080" Margin="0,0,0,6"/>
+                                <TextBlock x:Name="StatPendingUpdates" Text="0" FontSize="28" FontWeight="Bold" Foreground="#f59e0b"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource StatCard}" Margin="0">
+                            <StackPanel>
+                                <TextBlock Text="Software Tracked" FontSize="11" Foreground="#6b7080" Margin="0,0,0,6"/>
+                                <TextBlock x:Name="StatSoftwareCount" Text="0" FontSize="28" FontWeight="Bold" Foreground="#3b82f6"/>
+                            </StackPanel>
+                        </Border>
+                    </UniformGrid>
 
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="120"/>
-                                    <ColumnDefinition Width="*"/>
-                                </Grid.ColumnDefinitions>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="Auto"/>
-                                </Grid.RowDefinitions>
+                    <!-- Agent update card -->
+                    <Border Grid.Row="1" Background="#1a1d27" CornerRadius="8" Padding="20,14" Margin="0,0,0,20">
+                        <Grid>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="Agent Version" FontSize="13" FontWeight="SemiBold" Foreground="#e1e4eb" VerticalAlignment="Center"/>
+                                <Border Background="#2a2d3a" CornerRadius="4" Padding="8,3" Margin="12,0,0,0">
+                                    <TextBlock x:Name="LatestAgentVersion" Text="Checking..." FontSize="11" Foreground="#6b7080"/>
+                                </Border>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <Button Content="Download Latest" Style="{StaticResource PrimaryButton}" Click="DownloadLatestAgent_Click"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
 
-                                <TextBlock Grid.Row="0" Grid.Column="0" Text="Installed:" Style="{StaticResource HeaderText}" Margin="0,5"/>
-                                <TextBlock Grid.Row="0" Grid.Column="1" x:Name="OtelInstalled" Style="{StaticResource ValueText}" Margin="0,5"/>
+                    <!-- Machines overview table -->
+                    <Border Grid.Row="2" Background="#1a1d27" CornerRadius="8" Padding="0">
+                        <DockPanel>
+                            <Border DockPanel.Dock="Top" Padding="20,14">
+                                <TextBlock Text="All Devices" FontSize="14" FontWeight="SemiBold" Foreground="#e1e4eb"/>
+                            </Border>
+                            <DataGrid x:Name="DashboardMachineGrid" Style="{StaticResource StyledGrid}">
+                                <DataGrid.ColumnHeaderStyle>
+                                    <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource GridHeader}"/>
+                                </DataGrid.ColumnHeaderStyle>
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="HOSTNAME" Binding="{Binding Hostname}" Width="180"/>
+                                    <DataGridTextColumn Header="OS" Binding="{Binding OsType}" Width="100"/>
+                                    <DataGridTextColumn Header="IP ADDRESS" Binding="{Binding IpAddress}" Width="140"/>
+                                    <DataGridTextColumn Header="AGENT VERSION" Binding="{Binding AgentVersion}" Width="120"/>
+                                    <DataGridTextColumn Header="STATUS" Binding="{Binding Status}" Width="100"/>
+                                    <DataGridTextColumn Header="LAST SEEN" Binding="{Binding LastSeenFormatted}" Width="*"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+                    </Border>
+                </Grid>
 
-                                <TextBlock Grid.Row="1" Grid.Column="0" Text="Version:" Style="{StaticResource HeaderText}" Margin="0,5"/>
-                                <TextBlock Grid.Row="1" Grid.Column="1" x:Name="OtelVersion" Style="{StaticResource ValueText}" Margin="0,5"/>
+                <!-- Machine Detail Page -->
+                <Grid x:Name="MachineDetailPage" Visibility="Collapsed" Margin="24,20">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
 
-                                <TextBlock Grid.Row="2" Grid.Column="0" Text="Status:" Style="{StaticResource HeaderText}" Margin="0,5"/>
-                                <TextBlock Grid.Row="2" Grid.Column="1" x:Name="OtelStatus" Style="{StaticResource ValueText}" Margin="0,5"/>
-
-                                <TextBlock Grid.Row="3" Grid.Column="0" Text="Config Path:" Style="{StaticResource HeaderText}" Margin="0,5"/>
-                                <TextBlock Grid.Row="3" Grid.Column="1" x:Name="OtelConfigPath" Style="{StaticResource ValueText}" Margin="0,5"/>
-
-                                <TextBlock Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="2" Text="Configuration:" Style="{StaticResource HeaderText}" Margin="0,15,0,5"/>
-                            </Grid>
-
-                            <TextBox x:Name="OtelConfigEditor"
-                                     AcceptsReturn="True" AcceptsTab="True"
-                                     VerticalScrollBarVisibility="Auto"
-                                     HorizontalScrollBarVisibility="Auto"
-                                     FontFamily="Consolas" FontSize="13"
-                                     Background="#313244" Foreground="#cdd6f4"
-                                     BorderThickness="1" BorderBrush="#45475a"
-                                     Padding="10" MinHeight="300"
-                                     TextWrapping="NoWrap"/>
+                    <!-- Machine info bar -->
+                    <Border Grid.Row="0" Background="#1a1d27" CornerRadius="8" Padding="20,14" Margin="0,0,0,16">
+                        <StackPanel x:Name="OverviewPanel" Orientation="Horizontal">
+                            <TextBlock Text="Select a machine" Style="{StaticResource ValueText}"/>
                         </StackPanel>
-                    </ScrollViewer>
-                </TabItem>
-            </TabControl>
-        </Grid>
+                    </Border>
 
-        <!-- Status Bar -->
-        <Border Grid.Row="2" Background="#181825" Padding="10,0">
-            <StackPanel Orientation="Horizontal">
-                <TextBlock x:Name="StatusText" Text="Ready" Foreground="#6c7086" FontSize="11"/>
-            </StackPanel>
-        </Border>
+                    <!-- Tabs -->
+                    <TabControl Grid.Row="1" Background="Transparent" BorderThickness="0"
+                                Foreground="#c8ccd6" x:Name="DetailTabs">
+                        <TabControl.Resources>
+                            <Style TargetType="TabItem">
+                                <Setter Property="Background" Value="Transparent"/>
+                                <Setter Property="Foreground" Value="#6b7080"/>
+                                <Setter Property="Padding" Value="16,8"/>
+                                <Setter Property="FontSize" Value="13"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="TabItem">
+                                            <Border x:Name="Border" Background="{TemplateBinding Background}"
+                                                    BorderThickness="0,0,0,2" BorderBrush="Transparent"
+                                                    Padding="{TemplateBinding Padding}" Margin="0,0,4,0">
+                                                <ContentPresenter ContentSource="Header"/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter TargetName="Border" Property="BorderBrush" Value="#3b82f6"/>
+                                                    <Setter Property="Foreground" Value="#e1e4eb"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </TabControl.Resources>
+
+                        <!-- Software Tab -->
+                        <TabItem Header="Installed Software">
+                            <Border Background="#1a1d27" CornerRadius="0,0,8,8">
+                                <DockPanel>
+                                    <Border DockPanel.Dock="Top" Padding="16,12" Background="#1a1d27">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Border Background="#12141c" CornerRadius="6" Padding="2">
+                                                <TextBox x:Name="SoftwareSearch" Width="280" Background="Transparent"
+                                                         Foreground="#c8ccd6" BorderThickness="0"
+                                                         Padding="10,6" VerticalContentAlignment="Center" FontSize="12"
+                                                         TextChanged="SoftwareSearch_TextChanged"/>
+                                            </Border>
+                                            <TextBlock Text="Search software..." Foreground="#4b5060" VerticalAlignment="Center"
+                                                       IsHitTestVisible="False" Margin="-275,0,0,0" x:Name="SearchPlaceholder" FontSize="12"/>
+                                            <TextBlock x:Name="SoftwareCount" Foreground="#4b5060" VerticalAlignment="Center"
+                                                       Margin="16,0,0,0" FontSize="12"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <DataGrid x:Name="SoftwareGrid" Style="{StaticResource StyledGrid}">
+                                        <DataGrid.ColumnHeaderStyle>
+                                            <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource GridHeader}"/>
+                                        </DataGrid.ColumnHeaderStyle>
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="NAME" Binding="{Binding Name}" Width="*"/>
+                                            <DataGridTextColumn Header="VERSION" Binding="{Binding Version}" Width="160"/>
+                                            <DataGridTextColumn Header="PUBLISHER" Binding="{Binding Publisher}" Width="220"/>
+                                            <DataGridTextColumn Header="INSTALL DATE" Binding="{Binding InstallDate}" Width="110"/>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </DockPanel>
+                            </Border>
+                        </TabItem>
+
+                        <!-- OS Updates Tab -->
+                        <TabItem Header="OS Updates">
+                            <Border Background="#1a1d27" CornerRadius="0,0,8,8">
+                                <DockPanel>
+                                    <Border DockPanel.Dock="Top" Padding="16,12" Background="#1a1d27">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button Content="Install Selected" Style="{StaticResource PrimaryButton}" Click="InstallSelectedUpdates_Click"/>
+                                            <Button Content="Install All" Style="{StaticResource SuccessButton}" Click="InstallUpdates_Click"/>
+                                            <TextBlock x:Name="UpdateSelectionCount" Foreground="#6b7080" VerticalAlignment="Center"
+                                                       Margin="12,0,0,0" FontSize="12"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <DataGrid x:Name="UpdatesGrid" Style="{StaticResource StyledGrid}"
+                                              IsReadOnly="False" SelectionMode="Extended" SelectionUnit="FullRow">
+                                        <DataGrid.ColumnHeaderStyle>
+                                            <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource GridHeader}"/>
+                                        </DataGrid.ColumnHeaderStyle>
+                                        <DataGrid.Columns>
+                                            <DataGridCheckBoxColumn Header="" Binding="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="40">
+                                                <DataGridCheckBoxColumn.ElementStyle>
+                                                    <Style TargetType="CheckBox">
+                                                        <Setter Property="HorizontalAlignment" Value="Center"/>
+                                                        <Setter Property="IsHitTestVisible" Value="True"/>
+                                                    </Style>
+                                                </DataGridCheckBoxColumn.ElementStyle>
+                                            </DataGridCheckBoxColumn>
+                                            <DataGridTextColumn Header="TITLE" Binding="{Binding Title}" Width="*" IsReadOnly="True"/>
+                                            <DataGridTextColumn Header="SEVERITY" Binding="{Binding Severity}" Width="120" IsReadOnly="True"/>
+                                            <DataGridTextColumn Header="KB ARTICLE" Binding="{Binding KbArticle}" Width="120" IsReadOnly="True"/>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </DockPanel>
+                            </Border>
+                        </TabItem>
+
+                        <!-- OTel Collector Tab -->
+                        <TabItem Header="OTel Collector">
+                            <Border Background="#1a1d27" CornerRadius="0,0,8,8" Padding="0">
+                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                    <StackPanel Margin="20">
+                                        <!-- Action bar -->
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,20">
+                                            <ComboBox x:Name="OtelVersionCombo" Width="160" Margin="0,0,8,0"
+                                                      Background="#12141c" Foreground="#1a1d27"
+                                                      BorderBrush="#2a2d3a" Padding="8,6"
+                                                      VerticalContentAlignment="Center" FontSize="12"/>
+                                            <Button Content="Install" Style="{StaticResource WarningButton}" Click="InstallOtel_Click"/>
+                                            <Button Content="Update" Style="{StaticResource PrimaryButton}" Click="UpdateOtel_Click"/>
+                                            <Button Content="Start" Style="{StaticResource SuccessButton}" Click="StartOtel_Click"/>
+                                            <Button Content="Stop" Style="{StaticResource DangerButton}" Click="StopOtel_Click"/>
+                                            <Button Content="Restart" Style="{StaticResource ActionButton}" Click="RestartOtel_Click"/>
+                                            <Button Content="Save Config" Style="{StaticResource SuccessButton}" Click="SaveOtelConfig_Click"/>
+                                        </StackPanel>
+
+                                        <!-- Info cards -->
+                                        <UniformGrid Columns="4" Margin="0,0,0,20">
+                                            <Border Style="{StaticResource StatCard}">
+                                                <StackPanel>
+                                                    <TextBlock Text="Installed" FontSize="11" Foreground="#6b7080" Margin="0,0,0,4"/>
+                                                    <TextBlock x:Name="OtelInstalled" Text="—" FontSize="16" FontWeight="SemiBold" Foreground="#e1e4eb"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <Border Style="{StaticResource StatCard}">
+                                                <StackPanel>
+                                                    <TextBlock Text="Version" FontSize="11" Foreground="#6b7080" Margin="0,0,0,4"/>
+                                                    <TextBlock x:Name="OtelVersion" Text="—" FontSize="16" FontWeight="SemiBold" Foreground="#e1e4eb"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <Border Style="{StaticResource StatCard}">
+                                                <StackPanel>
+                                                    <TextBlock Text="Service Status" FontSize="11" Foreground="#6b7080" Margin="0,0,0,4"/>
+                                                    <TextBlock x:Name="OtelStatus" Text="—" FontSize="16" FontWeight="SemiBold" Foreground="#e1e4eb"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <Border Style="{StaticResource StatCard}" Margin="0">
+                                                <StackPanel>
+                                                    <TextBlock Text="Config Path" FontSize="11" Foreground="#6b7080" Margin="0,0,0,4"/>
+                                                    <TextBlock x:Name="OtelConfigPath" Text="—" FontSize="12" Foreground="#8b8fa3"
+                                                               TextTrimming="CharacterEllipsis"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </UniformGrid>
+
+                                        <!-- Config editor -->
+                                        <TextBlock Text="Configuration" FontSize="13" FontWeight="SemiBold" Foreground="#e1e4eb" Margin="0,0,0,8"/>
+                                        <Border Background="#12141c" CornerRadius="6" BorderBrush="#2a2d3a" BorderThickness="1">
+                                            <TextBox x:Name="OtelConfigEditor"
+                                                     AcceptsReturn="True" AcceptsTab="True"
+                                                     VerticalScrollBarVisibility="Auto"
+                                                     HorizontalScrollBarVisibility="Auto"
+                                                     FontFamily="Consolas" FontSize="12"
+                                                     Background="Transparent" Foreground="#c8ccd6"
+                                                     BorderThickness="0"
+                                                     Padding="12" MinHeight="300"
+                                                     TextWrapping="NoWrap"
+                                                     CaretBrush="#3b82f6"/>
+                                        </Border>
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </Border>
+                        </TabItem>
+                    </TabControl>
+                </Grid>
+            </Grid>
+
+            <!-- Status Bar -->
+            <Border Grid.Row="2" Background="#12141c" BorderBrush="#1e2130" BorderThickness="0,1,0,0" Padding="24,0">
+                <Grid>
+                    <TextBlock x:Name="StatusText" Text="Ready" Foreground="#4b5060" FontSize="11" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="AgentUpdateStatus" Text="" Foreground="#4b5060" FontSize="11"
+                               VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                </Grid>
+            </Border>
+        </Grid>
     </Grid>
 </Window>

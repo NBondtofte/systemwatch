@@ -10,6 +10,7 @@ public class MachineInfo
     public string AgentVersion { get; set; } = string.Empty;
     public DateTime LastSeen { get; set; }
     public MachineStatus Status { get; set; } = MachineStatus.Unknown;
+    public string LastSeenFormatted => LastSeen == DateTime.MinValue ? "—" : LastSeen.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
     public List<SoftwareInfo> InstalledSoftware { get; set; } = new();
     public List<UpdateInfo> AvailableUpdates { get; set; } = new();
     public OtelCollectorInfo? OtelCollector { get; set; }
