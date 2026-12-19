@@ -1,0 +1,360 @@
+using Microsoft.Data.Sqlite;
+using SystemWatch.Shared.Models;
+
+namespace SystemWatch.Core.Database;
+
+public class SystemWatchDb
+{
+    private readonly string _connectionString;
+
+    public SystemWatchDb(string dbPath)
+    {
+        _connectionString = $"Data Source={dbPath}";
+        Initialize();
+    }
+
+    private void Initialize()
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            CREATE TABLE IF NOT EXISTS Machines (
+                AgentId TEXT PRIMARY KEY,
+                Hostname TEXT NOT NULL,
+                OsType TEXT NOT NULL,
+                OsVersion TEXT,
+                IpAddress TEXT,
+                AgentVersion TEXT,
+                LastSeen TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS Software (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                AgentId TEXT NOT NULL,
+                Name TEXT NOT NULL,
+                Version TEXT,
+                Publisher TEXT,
+                InstallDate TEXT,
+                FOREIGN KEY (AgentId) REFERENCES Machines(AgentId)
+            );
+
+            CREATE TABLE IF NOT EXISTS OsUpdates (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                AgentId TEXT NOT NULL,
+                UpdateId TEXT NOT NULL,
+                Title TEXT,
+                Severity TEXT,
+                KbArticle TEXT,
+                FOREIGN KEY (AgentId) REFERENCES Machines(AgentId)
+            );
+
+            CREATE TABLE IF NOT EXISTS OtelCollectors (
+                AgentId TEXT PRIMARY KEY,
+                IsInstalled INTEGER NOT NULL DEFAULT 0,
+                Version TEXT,
+                ConfigPath TEXT,
+                ConfigContent TEXT,
+                ServiceStatus TEXT,
+                FOREIGN KEY (AgentId) REFERENCES Machines(AgentId)
+            );
+
+            CREATE TABLE IF NOT EXISTS Commands (
+                CommandId TEXT PRIMARY KEY,
+                AgentId TEXT NOT NULL,
+                CommandType TEXT NOT NULL,
+                Payload TEXT,
+                Status TEXT NOT NULL DEFAULT 'Pending',
+                Output TEXT,
+                Error TEXT,
+                CreatedAt TEXT NOT NULL,
+                FOREIGN KEY (AgentId) REFERENCES Machines(AgentId)
+            );
+            """;
+        cmd.ExecuteNonQuery();
+    }
+
+    public void UpsertMachine(MachineInfo machine)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO Machines (AgentId, Hostname, OsType, OsVersion, IpAddress, AgentVersion, LastSeen)
+            VALUES ($id, $host, $os, $ver, $ip, $aver, $seen)
+            ON CONFLICT(AgentId) DO UPDATE SET
+                Hostname = $host, OsType = $os, OsVersion = $ver,
+                IpAddress = $ip, AgentVersion = $aver, LastSeen = $seen
+            """;
+        cmd.Parameters.AddWithValue("$id", machine.AgentId);
+        cmd.Parameters.AddWithValue("$host", machine.Hostname);
+        cmd.Parameters.AddWithValue("$os", machine.OsType);
+        cmd.Parameters.AddWithValue("$ver", machine.OsVersion);
+        cmd.Parameters.AddWithValue("$ip", machine.IpAddress);
+        cmd.Parameters.AddWithValue("$aver", machine.AgentVersion);
+        cmd.Parameters.AddWithValue("$seen", machine.LastSeen.ToString("O"));
+        cmd.ExecuteNonQuery();
+    }
+
+    public void UpdateLastSeen(string agentId)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE Machines SET LastSeen = $seen WHERE AgentId = $id";
+        cmd.Parameters.AddWithValue("$seen", DateTime.UtcNow.ToString("O"));
+        cmd.Parameters.AddWithValue("$id", agentId);
+        cmd.ExecuteNonQuery();
+    }
+
+    public MachineInfo? GetMachineByHostname(string hostname)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT AgentId, Hostname, OsType, OsVersion, IpAddress, AgentVersion, LastSeen FROM Machines WHERE Hostname = $host LIMIT 1";
+        cmd.Parameters.AddWithValue("$host", hostname);
+
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) return null;
+        return new MachineInfo
+        {
+            AgentId = reader.GetString(0),
+            Hostname = reader.GetString(1),
+            OsType = reader.GetString(2),
+            OsVersion = reader.IsDBNull(3) ? "" : reader.GetString(3),
+            IpAddress = reader.IsDBNull(4) ? "" : reader.GetString(4),
+            AgentVersion = reader.IsDBNull(5) ? "" : reader.GetString(5),
+            LastSeen = DateTime.Parse(reader.GetString(6))
+        };
+    }
+
+    public List<MachineInfo> GetAllMachines()
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT AgentId, Hostname, OsType, OsVersion, IpAddress, AgentVersion, LastSeen FROM Machines";
+
+        var machines = new List<MachineInfo>();
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            var machine = new MachineInfo
+            {
+                AgentId = reader.GetString(0),
+                Hostname = reader.GetString(1),
+                OsType = reader.GetString(2),
+                OsVersion = reader.IsDBNull(3) ? "" : reader.GetString(3),
+                IpAddress = reader.IsDBNull(4) ? "" : reader.GetString(4),
+                AgentVersion = reader.IsDBNull(5) ? "" : reader.GetString(5),
+                LastSeen = DateTime.Parse(reader.GetString(6))
+            };
+            var timeSinceLastSeen = DateTime.UtcNow - machine.LastSeen;
+            machine.Status = timeSinceLastSeen.TotalMinutes < 5 ? MachineStatus.Online : MachineStatus.Offline;
+            machines.Add(machine);
+        }
+        return machines;
+    }
+
+    public void ReplaceSoftware(string agentId, List<SoftwareInfo> software)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        using var tx = conn.BeginTransaction();
+
+        var deleteCmd = conn.CreateCommand();
+        deleteCmd.CommandText = "DELETE FROM Software WHERE AgentId = $id";
+        deleteCmd.Parameters.AddWithValue("$id", agentId);
+        deleteCmd.ExecuteNonQuery();
+
+        foreach (var sw in software)
+        {
+            var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO Software (AgentId, Name, Version, Publisher, InstallDate)
+                VALUES ($id, $name, $ver, $pub, $date)
+                """;
+            cmd.Parameters.AddWithValue("$id", agentId);
+            cmd.Parameters.AddWithValue("$name", sw.Name);
+            cmd.Parameters.AddWithValue("$ver", sw.Version);
+            cmd.Parameters.AddWithValue("$pub", sw.Publisher);
+            cmd.Parameters.AddWithValue("$date", sw.InstallDate);
+            cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
+    }
+
+    public List<SoftwareInfo> GetSoftware(string agentId)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT Name, Version, Publisher, InstallDate FROM Software WHERE AgentId = $id";
+        cmd.Parameters.AddWithValue("$id", agentId);
+
+        var list = new List<SoftwareInfo>();
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            list.Add(new SoftwareInfo
+            {
+                Name = reader.GetString(0),
+                Version = reader.IsDBNull(1) ? "" : reader.GetString(1),
+                Publisher = reader.IsDBNull(2) ? "" : reader.GetString(2),
+                InstallDate = reader.IsDBNull(3) ? "" : reader.GetString(3)
+            });
+        }
+        return list;
+    }
+
+    public void ReplaceOsUpdates(string agentId, List<UpdateInfo> updates)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        using var tx = conn.BeginTransaction();
+
+        var deleteCmd = conn.CreateCommand();
+        deleteCmd.CommandText = "DELETE FROM OsUpdates WHERE AgentId = $id";
+        deleteCmd.Parameters.AddWithValue("$id", agentId);
+        deleteCmd.ExecuteNonQuery();
+
+        foreach (var u in updates)
+        {
+            var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO OsUpdates (AgentId, UpdateId, Title, Severity, KbArticle)
+                VALUES ($id, $uid, $title, $sev, $kb)
+                """;
+            cmd.Parameters.AddWithValue("$id", agentId);
+            cmd.Parameters.AddWithValue("$uid", u.UpdateId);
+            cmd.Parameters.AddWithValue("$title", u.Title);
+            cmd.Parameters.AddWithValue("$sev", u.Severity);
+            cmd.Parameters.AddWithValue("$kb", u.KbArticle);
+            cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
+    }
+
+    public List<UpdateInfo> GetOsUpdates(string agentId)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT UpdateId, Title, Severity, KbArticle FROM OsUpdates WHERE AgentId = $id";
+        cmd.Parameters.AddWithValue("$id", agentId);
+
+        var list = new List<UpdateInfo>();
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            list.Add(new UpdateInfo
+            {
+                UpdateId = reader.GetString(0),
+                Title = reader.IsDBNull(1) ? "" : reader.GetString(1),
+                Severity = reader.IsDBNull(2) ? "" : reader.GetString(2),
+                KbArticle = reader.IsDBNull(3) ? "" : reader.GetString(3)
+            });
+        }
+        return list;
+    }
+
+    public void UpsertOtelCollector(string agentId, OtelCollectorInfo otel)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO OtelCollectors (AgentId, IsInstalled, Version, ConfigPath, ConfigContent, ServiceStatus)
+            VALUES ($id, $inst, $ver, $path, $cfg, $status)
+            ON CONFLICT(AgentId) DO UPDATE SET
+                IsInstalled = $inst, Version = $ver, ConfigPath = $path,
+                ConfigContent = $cfg, ServiceStatus = $status
+            """;
+        cmd.Parameters.AddWithValue("$id", agentId);
+        cmd.Parameters.AddWithValue("$inst", otel.IsInstalled ? 1 : 0);
+        cmd.Parameters.AddWithValue("$ver", otel.Version);
+        cmd.Parameters.AddWithValue("$path", otel.ConfigPath);
+        cmd.Parameters.AddWithValue("$cfg", otel.ConfigContent);
+        cmd.Parameters.AddWithValue("$status", otel.ServiceStatus);
+        cmd.ExecuteNonQuery();
+    }
+
+    public OtelCollectorInfo? GetOtelCollector(string agentId)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT IsInstalled, Version, ConfigPath, ConfigContent, ServiceStatus FROM OtelCollectors WHERE AgentId = $id";
+        cmd.Parameters.AddWithValue("$id", agentId);
+
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) return null;
+        return new OtelCollectorInfo
+        {
+            IsInstalled = reader.GetInt32(0) == 1,
+            Version = reader.IsDBNull(1) ? "" : reader.GetString(1),
+            ConfigPath = reader.IsDBNull(2) ? "" : reader.GetString(2),
+            ConfigContent = reader.IsDBNull(3) ? "" : reader.GetString(3),
+            ServiceStatus = reader.IsDBNull(4) ? "" : reader.GetString(4)
+        };
+    }
+
+    public void AddCommand(PendingCommand command)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO Commands (CommandId, AgentId, CommandType, Payload, Status, CreatedAt)
+            VALUES ($cid, $aid, $type, $payload, $status, $created)
+            """;
+        cmd.Parameters.AddWithValue("$cid", command.CommandId);
+        cmd.Parameters.AddWithValue("$aid", command.AgentId);
+        cmd.Parameters.AddWithValue("$type", command.CommandType);
+        cmd.Parameters.AddWithValue("$payload", command.Payload);
+        cmd.Parameters.AddWithValue("$status", command.Status.ToString());
+        cmd.Parameters.AddWithValue("$created", command.CreatedAt.ToString("O"));
+        cmd.ExecuteNonQuery();
+    }
+
+    public List<PendingCommand> GetPendingCommands(string agentId)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT CommandId, CommandType, Payload FROM Commands WHERE AgentId = $id AND Status = 'Pending'";
+        cmd.Parameters.AddWithValue("$id", agentId);
+
+        var list = new List<PendingCommand>();
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            list.Add(new PendingCommand
+            {
+                CommandId = reader.GetString(0),
+                AgentId = agentId,
+                CommandType = reader.GetString(1),
+                Payload = reader.IsDBNull(2) ? "" : reader.GetString(2)
+            });
+        }
+        return list;
+    }
+
+    public void UpdateCommandResult(string commandId, bool success, string? output, string? error)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE Commands SET Status = $status, Output = $output, Error = $error
+            WHERE CommandId = $cid
+            """;
+        cmd.Parameters.AddWithValue("$status", success ? "Completed" : "Failed");
+        cmd.Parameters.AddWithValue("$output", (object?)output ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$error", (object?)error ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$cid", commandId);
+        cmd.ExecuteNonQuery();
+    }
+}

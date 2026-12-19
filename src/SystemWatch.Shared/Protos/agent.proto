@@ -1,0 +1,100 @@
+syntax = "proto3";
+
+option csharp_namespace = "SystemWatch.Shared.Protos";
+
+package systemwatch;
+
+service AgentHub {
+  rpc Register (RegisterRequest) returns (RegisterResponse);
+  rpc Heartbeat (HeartbeatRequest) returns (HeartbeatResponse);
+  rpc ReportSoftware (SoftwareReport) returns (ReportResponse);
+  rpc ReportOsInfo (OsInfoReport) returns (ReportResponse);
+  rpc ReportOtelCollector (OtelCollectorReport) returns (ReportResponse);
+  rpc GetPendingCommands (CommandRequest) returns (CommandResponse);
+  rpc ReportCommandResult (CommandResultReport) returns (ReportResponse);
+}
+
+message RegisterRequest {
+  string hostname = 1;
+  string os_type = 2;
+  string os_version = 3;
+  string agent_version = 4;
+  string ip_address = 5;
+}
+
+message RegisterResponse {
+  string agent_id = 1;
+  bool success = 2;
+}
+
+message HeartbeatRequest {
+  string agent_id = 1;
+}
+
+message HeartbeatResponse {
+  bool acknowledged = 1;
+  bool has_pending_commands = 2;
+}
+
+message SoftwareReport {
+  string agent_id = 1;
+  repeated InstalledSoftware software = 2;
+}
+
+message InstalledSoftware {
+  string name = 1;
+  string version = 2;
+  string publisher = 3;
+  string install_date = 4;
+}
+
+message OsInfoReport {
+  string agent_id = 1;
+  string os_name = 2;
+  string os_version = 3;
+  string kernel_version = 4;
+  repeated OsUpdate available_updates = 5;
+}
+
+message OsUpdate {
+  string update_id = 1;
+  string title = 2;
+  string severity = 3;
+  string kb_article = 4;
+}
+
+message OtelCollectorReport {
+  string agent_id = 1;
+  bool is_installed = 2;
+  string version = 3;
+  string config_path = 4;
+  string config_content = 5;
+  string service_status = 6;
+}
+
+message ReportResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+message CommandRequest {
+  string agent_id = 1;
+}
+
+message CommandResponse {
+  repeated AgentCommand commands = 1;
+}
+
+message AgentCommand {
+  string command_id = 1;
+  string command_type = 2;
+  string payload = 3;
+}
+
+message CommandResultReport {
+  string agent_id = 1;
+  string command_id = 2;
+  bool success = 3;
+  string output = 4;
+  string error = 5;
+}
