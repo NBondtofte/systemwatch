@@ -279,15 +279,23 @@ Write-Output ""OTel Collector updated""";
             if (!dlResult.success && !File.Exists(updateZip))
                 return (false, "", $"Download failed: {dlResult.error}");
 
+            var configFile = Path.Combine(currentDir, "appsettings.json");
+            var configBackup = Path.Combine(tempDir, "appsettings.backup.json");
+
             var batch = $@"@echo off
 timeout /t 5 /nobreak >nul
 if exist ""{extractDir}"" rmdir /s /q ""{extractDir}""
+REM Backup current config before update
+if exist ""{configFile}"" copy /y ""{configFile}"" ""{configBackup}"" >nul 2>&1
 powershell -NoProfile -Command ""Expand-Archive -Path '{updateZip}' -DestinationPath '{extractDir}' -Force""
 sc stop ""SystemWatch Agent"" >nul 2>&1
 timeout /t 5 /nobreak >nul
 xcopy /s /y /q ""{extractDir}\*"" ""{currentDir}\""
+REM Restore config so ServerUrl is preserved
+if exist ""{configBackup}"" copy /y ""{configBackup}"" ""{configFile}"" >nul 2>&1
 sc start ""SystemWatch Agent"" >nul 2>&1
 del ""{updateZip}"" >nul 2>&1
+del ""{configBackup}"" >nul 2>&1
 rmdir /s /q ""{extractDir}"" >nul 2>&1
 del ""%~f0"" >nul 2>&1
 ";
@@ -303,10 +311,14 @@ del ""%~f0"" >nul 2>&1
             var script = $@"#!/bin/bash
 wget -O /tmp/agent-update.tar.gz '{downloadUrl}'
 sleep 2
+# Backup config before update
+cp '{currentDir}/appsettings.json' /tmp/appsettings.backup.json 2>/dev/null
 systemctl stop systemwatch-agent
 tar -xzf /tmp/agent-update.tar.gz -C '{currentDir}'
+# Restore config so ServerUrl is preserved
+cp /tmp/appsettings.backup.json '{currentDir}/appsettings.json' 2>/dev/null
 systemctl start systemwatch-agent
-rm -f /tmp/agent-update.tar.gz
+rm -f /tmp/agent-update.tar.gz /tmp/appsettings.backup.json
 ";
             var scriptPath = "/tmp/sw-update.sh";
             File.WriteAllText(scriptPath, script);

@@ -19,6 +19,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _refreshTimer;
     private readonly HttpClient _http;
     private List<MachineInfo> _machines = new();
+    private List<PatchSummaryItem> _allPatchSummary = new();
     private MachineInfo? _selectedMachine;
     private WebApplication? _grpcServer;
     private string? _latestAgentDownloadUrl;
@@ -169,8 +170,6 @@ public partial class MainWindow : Window
 
         MachineGrid.ItemsSource = null;
         MachineGrid.ItemsSource = _machines;
-        DashboardMachineGrid.ItemsSource = null;
-        DashboardMachineGrid.ItemsSource = _machines;
 
         if (selectedId != null)
         {
@@ -221,7 +220,37 @@ public partial class MainWindow : Window
         StatOnline.Text = online.ToString();
         StatOffline.Text = offline.ToString();
         StatPendingUpdates.Text = totalMissing.ToString();
-        StatSoftwareCount.Text = $"{totalSoftware} software tracked across {total} devices";
+        // Patch summary table
+        var patchMap = new Dictionary<string, PatchSummaryItem>();
+        foreach (var m in _machines)
+        {
+            foreach (var u in m.AvailableUpdates)
+            {
+                var key = u.UpdateId;
+                if (!patchMap.ContainsKey(key))
+                {
+                    var vendor = "Microsoft";
+                    if (u.Title.Contains("Adobe", StringComparison.OrdinalIgnoreCase)) vendor = "Adobe";
+                    else if (u.Title.Contains("Java", StringComparison.OrdinalIgnoreCase) || u.Title.Contains("Oracle", StringComparison.OrdinalIgnoreCase)) vendor = "Oracle";
+                    else if (u.Title.Contains("Chrome", StringComparison.OrdinalIgnoreCase) || u.Title.Contains("Google", StringComparison.OrdinalIgnoreCase)) vendor = "Google";
+                    else if (u.Title.Contains("Firefox", StringComparison.OrdinalIgnoreCase) || u.Title.Contains("Mozilla", StringComparison.OrdinalIgnoreCase)) vendor = "Mozilla";
+
+                    patchMap[key] = new PatchSummaryItem
+                    {
+                        Title = u.Title, KbArticle = u.KbArticle, Severity = u.Severity,
+                        Platform = m.OsType, Vendor = vendor,
+                        UnpatchedCount = 0, AffectedMachines = ""
+                    };
+                }
+                patchMap[key].UnpatchedCount++;
+                patchMap[key].AffectedMachines += (patchMap[key].AffectedMachines.Length > 0 ? ", " : "") + m.Hostname;
+            }
+        }
+        _allPatchSummary = patchMap.Values
+            .OrderByDescending(p => p.Severity == "Critical").ThenByDescending(p => p.Severity == "Important")
+            .ThenByDescending(p => p.UnpatchedCount).ToList();
+        DashPatchGrid.ItemsSource = _allPatchSummary;
+        DashPatchCount.Text = $"Showing {_allPatchSummary.Count} patches across {total} devices";
 
         // Compliance donut
         var compPct = total > 0 ? (patchedDevices * 100 / total) : 0;
@@ -347,14 +376,40 @@ public partial class MainWindow : Window
         }
     }
 
-    private void DashMachineGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void DashPatchSearch_TextChanged(object sender, TextChangedEventArgs e)
     {
-        if (DashboardMachineGrid.SelectedItem is MachineInfo machine)
+        var search = DashPatchSearch.Text;
+        if (string.IsNullOrWhiteSpace(search))
         {
-            _selectedMachine = machine;
-            NavMachines.IsChecked = true;
-            MachineGrid.SelectedItem = machine;
-            LoadMachineDetails(machine);
+            DashPatchGrid.ItemsSource = _allPatchSummary;
+            DashPatchCount.Text = $"Showing {_allPatchSummary.Count} patches";
+        }
+        else
+        {
+            var filtered = _allPatchSummary
+                .Where(p => p.Title.Contains(search, StringComparison.OrdinalIgnoreCase)
+                         || p.KbArticle.Contains(search, StringComparison.OrdinalIgnoreCase)
+                         || p.AffectedMachines.Contains(search, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            DashPatchGrid.ItemsSource = filtered;
+            DashPatchCount.Text = $"Showing {filtered.Count} of {_allPatchSummary.Count} patches";
+        }
+    }
+
+    private void ExportPatchCsv_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Filter = "CSV Files (*.csv)|*.csv",
+            FileName = $"SystemWatch_Patches_{DateTime.Now:yyyyMMdd}.csv"
+        };
+        if (dlg.ShowDialog() == true)
+        {
+            var lines = new List<string> { "Patch Name,KB,Severity,Unpatched Devices,Affected Machines" };
+            foreach (var p in _allPatchSummary)
+                lines.Add($"\"{p.Title}\",\"{p.KbArticle}\",\"{p.Severity}\",{p.UnpatchedCount},\"{p.AffectedMachines}\"");
+            System.IO.File.WriteAllLines(dlg.FileName, lines);
+            StatusText.Text = $"Exported {_allPatchSummary.Count} patches to {dlg.FileName}";
         }
     }
 

@@ -367,66 +367,78 @@
                         </Border>
                     </UniformGrid>
 
-                    <!-- ROW 1: Machine summary table -->
+                    <!-- ROW 1: Patch summary table -->
                     <Border Grid.Row="1" Background="#111318" BorderBrush="#1e2130" BorderThickness="1" CornerRadius="12">
                         <DockPanel>
                             <Border DockPanel.Dock="Top" Padding="20,14" BorderBrush="#1e2130" BorderThickness="0,0,0,1">
                                 <Grid>
-                                    <TextBlock Text="Machine Summary" FontSize="14" FontWeight="SemiBold" Foreground="#e2e8f0" VerticalAlignment="Center"/>
-                                    <TextBlock x:Name="StatSoftwareCount" Text="" FontSize="12" Foreground="#5a6178" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="Patch Summary" FontSize="14" FontWeight="SemiBold" Foreground="#e2e8f0"/>
+                                        <TextBlock x:Name="DashPatchCount" Text="" FontSize="12" Foreground="#5a6178" Margin="12,0" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                        <Border Background="#161822" BorderBrush="#1e2130" BorderThickness="1" CornerRadius="6" Padding="2" Margin="0,0,8,0">
+                                            <TextBox x:Name="DashPatchSearch" Width="180" Background="Transparent"
+                                                     Foreground="#e2e8f0" BorderThickness="0" Padding="8,4" FontSize="12"
+                                                     VerticalContentAlignment="Center" TextChanged="DashPatchSearch_TextChanged"/>
+                                        </Border>
+                                        <Button Content="Export CSV" Style="{StaticResource ActionButton}" Padding="10,5" FontSize="11" Click="ExportPatchCsv_Click"/>
+                                    </StackPanel>
                                 </Grid>
                             </Border>
-                            <DataGrid x:Name="DashboardMachineGrid" Style="{StaticResource StyledGrid}"
-                                      SelectionChanged="DashMachineGrid_SelectionChanged">
+                            <DataGrid x:Name="DashPatchGrid" Style="{StaticResource StyledGrid}" IsReadOnly="False">
                                 <DataGrid.ColumnHeaderStyle>
                                     <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource GridHeader}"/>
                                 </DataGrid.ColumnHeaderStyle>
                                 <DataGrid.Columns>
-                                    <DataGridTextColumn Header="HOSTNAME" Binding="{Binding Hostname}" Width="160">
+                                    <DataGridCheckBoxColumn Header="" Binding="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="36" IsReadOnly="False">
+                                        <DataGridCheckBoxColumn.ElementStyle>
+                                            <Style TargetType="CheckBox"><Setter Property="HorizontalAlignment" Value="Center"/></Style>
+                                        </DataGridCheckBoxColumn.ElementStyle>
+                                    </DataGridCheckBoxColumn>
+                                    <DataGridTextColumn Header="NAME" Binding="{Binding Title}" Width="*" IsReadOnly="True">
                                         <DataGridTextColumn.ElementStyle>
                                             <Style TargetType="TextBlock"><Setter Property="FontWeight" Value="Medium"/></Style>
                                         </DataGridTextColumn.ElementStyle>
                                     </DataGridTextColumn>
-                                    <DataGridTextColumn Header="IP ADDRESS" Binding="{Binding IpAddress}" Width="110">
+                                    <DataGridTextColumn Header="PLATFORM" Binding="{Binding Platform}" Width="80" IsReadOnly="True">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#8b92a5"/></Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTextColumn Header="UNPATCHED" Binding="{Binding UnpatchedCount}" Width="90" IsReadOnly="True">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="#ef4444"/>
+                                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                                <Setter Property="HorizontalAlignment" Value="Center"/>
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTextColumn Header="KB" Binding="{Binding KbArticle}" Width="110" IsReadOnly="True">
                                         <DataGridTextColumn.ElementStyle>
                                             <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#8b92a5"/><Setter Property="FontFamily" Value="Consolas"/></Style>
                                         </DataGridTextColumn.ElementStyle>
                                     </DataGridTextColumn>
-                                    <DataGridTemplateColumn Header="AGENT" Width="80">
+                                    <DataGridTextColumn Header="VENDOR" Binding="{Binding Vendor}" Width="90" IsReadOnly="True">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#8b92a5"/></Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTemplateColumn Header="SEVERITY" Width="100" IsReadOnly="True">
                                         <DataGridTemplateColumn.CellTemplate>
                                             <DataTemplate>
-                                                <StackPanel Orientation="Horizontal">
-                                                    <Ellipse Width="8" Height="8" Margin="0,0,6,0" VerticalAlignment="Center"
-                                                             Fill="{Binding AgentStateColor, Converter={StaticResource HexToBrushConverter}}"/>
-                                                    <TextBlock Text="{Binding AgentStateDisplay}" FontSize="12"
-                                                               Foreground="{Binding AgentStateColor, Converter={StaticResource HexToBrushConverter}}"/>
-                                                </StackPanel>
+                                                <Border Background="{Binding SeverityBgHex, Converter={StaticResource HexToBrushConverter}}"
+                                                        CornerRadius="4" Padding="6,2" HorizontalAlignment="Left">
+                                                    <TextBlock Text="{Binding Severity}" FontSize="11" FontWeight="SemiBold"
+                                                               Foreground="{Binding SeverityColorHex, Converter={StaticResource HexToBrushConverter}}"/>
+                                                </Border>
                                             </DataTemplate>
                                         </DataGridTemplateColumn.CellTemplate>
                                     </DataGridTemplateColumn>
-                                    <DataGridTextColumn Header="MISSING" Binding="{Binding MissingCount}" Width="70">
+                                    <DataGridTextColumn Header="AFFECTED MACHINES" Binding="{Binding AffectedMachines}" Width="*" IsReadOnly="True">
                                         <DataGridTextColumn.ElementStyle>
-                                            <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#f59e0b"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
-                                        </DataGridTextColumn.ElementStyle>
-                                    </DataGridTextColumn>
-                                    <DataGridTextColumn Header="INSTALLED" Binding="{Binding InstalledCount}" Width="80">
-                                        <DataGridTextColumn.ElementStyle>
-                                            <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#22c55e"/></Style>
-                                        </DataGridTextColumn.ElementStyle>
-                                    </DataGridTextColumn>
-                                    <DataGridTextColumn Header="AGENT VER." Binding="{Binding AgentVersion}" Width="80">
-                                        <DataGridTextColumn.ElementStyle>
-                                            <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#8b92a5"/></Style>
-                                        </DataGridTextColumn.ElementStyle>
-                                    </DataGridTextColumn>
-                                    <DataGridTextColumn Header="LAST CHECK-IN" Binding="{Binding LastCheckIn}" Width="100">
-                                        <DataGridTextColumn.ElementStyle>
-                                            <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#8b92a5"/></Style>
-                                        </DataGridTextColumn.ElementStyle>
-                                    </DataGridTextColumn>
-                                    <DataGridTextColumn Header="OS" Binding="{Binding OsDisplay}" Width="*">
-                                        <DataGridTextColumn.ElementStyle>
-                                            <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#8b92a5"/></Style>
+                                            <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#8b92a5"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/></Style>
                                         </DataGridTextColumn.ElementStyle>
                                     </DataGridTextColumn>
                                 </DataGrid.Columns>

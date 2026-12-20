@@ -140,6 +140,34 @@ public class PendingCommand
     };
 }
 
+public class PatchSummaryItem
+{
+    public string Title { get; set; } = string.Empty;
+    public string KbArticle { get; set; } = string.Empty;
+    public string Severity { get; set; } = string.Empty;
+    public string Platform { get; set; } = string.Empty;
+    public string Vendor { get; set; } = string.Empty;
+    public int UnpatchedCount { get; set; }
+    public string AffectedMachines { get; set; } = string.Empty;
+    public bool IsSelected { get; set; }
+    public string SeverityColorHex => Severity switch
+    {
+        "Critical" => "#ef4444",
+        "Important" => "#f59e0b",
+        "Moderate" => "#3b82f6",
+        "Low" => "#22c55e",
+        _ => "#8b92a5"
+    };
+    public string SeverityBgHex => Severity switch
+    {
+        "Critical" => "#2a0f0f",
+        "Important" => "#2a1f0f",
+        "Moderate" => "#0f1a2a",
+        "Low" => "#0f2a1a",
+        _ => "#1a1d27"
+    };
+}
+
 public enum CommandStatus
 {
     Pending,
