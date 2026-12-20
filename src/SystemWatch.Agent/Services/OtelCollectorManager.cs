@@ -43,7 +43,6 @@ public static class OtelCollectorManager
 
         if (info.IsInstalled)
         {
-            var versionOutput = "";
             var exePaths = new[]
             {
                 @"C:\Program Files\OpenTelemetry Collector\otelcol-contrib.exe",
@@ -51,20 +50,44 @@ public static class OtelCollectorManager
                 @"C:\ProgramData\otelcol\otelcol-contrib.exe",
                 @"C:\ProgramData\otelcol\otelcol.exe"
             };
+
             foreach (var exe in exePaths)
             {
-                if (File.Exists(exe))
+                if (!File.Exists(exe)) continue;
+                try
                 {
-                    versionOutput = RunCommand(exe, "--version");
-                    if (!string.IsNullOrWhiteSpace(versionOutput))
+                    var fi = System.Diagnostics.FileVersionInfo.GetVersionInfo(exe);
+                    if (!string.IsNullOrEmpty(fi.ProductVersion))
+                    {
+                        info.Version = fi.ProductVersion;
                         break;
+                    }
+                }
+                catch { }
+
+                var versionOutput = RunCommand(exe, "--version");
+                if (!string.IsNullOrWhiteSpace(versionOutput))
+                {
+                    info.Version = ParseVersion(versionOutput);
+                    break;
                 }
             }
-            if (string.IsNullOrWhiteSpace(versionOutput))
-                versionOutput = RunCommand("otelcol-contrib", "--version");
-            if (string.IsNullOrWhiteSpace(versionOutput))
-                versionOutput = RunCommand("otelcol", "--version");
-            info.Version = ParseVersion(versionOutput);
+
+            if (string.IsNullOrEmpty(info.Version))
+            {
+                var versionOutput = RunCommand("otelcol-contrib", "--version");
+                if (string.IsNullOrWhiteSpace(versionOutput))
+                    versionOutput = RunCommand("otelcol", "--version");
+                if (!string.IsNullOrWhiteSpace(versionOutput))
+                    info.Version = ParseVersion(versionOutput);
+            }
+
+            if (string.IsNullOrEmpty(info.Version))
+            {
+                var msiOutput = RunCommand("powershell", "-NoProfile -Command \"(Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' | Where-Object { $_.DisplayName -like '*OpenTelemetry*' -or $_.DisplayName -like '*otelcol*' } | Select-Object -First 1).DisplayVersion\"");
+                if (!string.IsNullOrWhiteSpace(msiOutput) && msiOutput.Trim().Any(char.IsDigit))
+                    info.Version = msiOutput.Trim();
+            }
         }
 
         var configPaths = new[]

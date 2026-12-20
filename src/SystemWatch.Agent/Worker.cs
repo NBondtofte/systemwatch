@@ -63,12 +63,15 @@ public class Worker : BackgroundService
         {
             try
             {
+                var agentVersion = System.Reflection.Assembly.GetExecutingAssembly()
+                    .GetName().Version?.ToString(3) ?? "0.0.0";
+
                 var response = await _client!.RegisterAsync(new RegisterRequest
                 {
                     Hostname = hostname,
                     OsType = osType,
                     OsVersion = osVersion,
-                    AgentVersion = "1.0.0",
+                    AgentVersion = agentVersion,
                     IpAddress = GetLocalIp()
                 }, cancellationToken: ct);
 
@@ -161,6 +164,11 @@ public class Worker : BackgroundService
         {
             _logger.LogInformation("Executing command {CommandId}: {Type}", cmd.CommandId, cmd.CommandType);
             var (success, output, error) = CommandExecutor.Execute(cmd.CommandType, cmd.Payload);
+
+            if (cmd.CommandType == "scan" || cmd.CommandType.Contains("otel"))
+            {
+                try { await ReportAll(ct); } catch { }
+            }
 
             await _client.ReportCommandResultAsync(new CommandResultReport
             {

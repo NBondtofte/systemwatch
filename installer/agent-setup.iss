@@ -1,12 +1,12 @@
 [Setup]
 AppName=SystemWatch Agent
-AppVersion=1.0.0
+AppVersion=1.0.2
 AppPublisher=SystemWatch
 DefaultDirName={autopf}\SystemWatch Agent
 DefaultGroupName=SystemWatch Agent
 UninstallDisplayIcon={app}\SystemWatch.Agent.exe
 OutputDir=..\publish\installer
-OutputBaseFilename=SystemWatchAgent-Setup-1.0.0
+OutputBaseFilename=SystemWatchAgent-Setup-1.0.2
 Compression=lzma2
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible
@@ -26,7 +26,71 @@ Source: "..\publish\agent-win-x64\appsettings.json"; DestDir: "{app}"; Flags: ig
 var
   ServerPage: TInputQueryWizardPage;
 
+function GetExistingServerUrl(): String;
+var
+  ConfigFile: String;
+  Lines: TArrayOfString;
+  I: Integer;
+  Line, Url: String;
+begin
+  Result := '';
+  ConfigFile := ExpandConstant('{autopf}\SystemWatch Agent\appsettings.json');
+  if FileExists(ConfigFile) then
+  begin
+    if LoadStringsFromFile(ConfigFile, Lines) then
+    begin
+      for I := 0 to GetArrayLength(Lines) - 1 do
+      begin
+        Line := Trim(Lines[I]);
+        if Pos('"ServerUrl"', Line) > 0 then
+        begin
+          // Extract URL from: "ServerUrl": "http://1.2.3.4:5000"
+          Url := Line;
+          StringChangeEx(Url, '"ServerUrl"', '', True);
+          StringChangeEx(Url, ':', '', False);  // remove first colon
+          StringChangeEx(Url, '"', '', True);
+          StringChangeEx(Url, ',', '', True);
+          Url := Trim(Url);
+          Result := Url;
+          Break;
+        end;
+      end;
+    end;
+  end;
+end;
+
+procedure ParseHostPort(Url: String; var Host: String; var Port: String);
+var
+  Rest: String;
+  LastColon: Integer;
+  I: Integer;
+begin
+  Host := 'localhost';
+  Port := '5000';
+  // Remove http://
+  Rest := Url;
+  StringChangeEx(Rest, 'http://', '', True);
+  StringChangeEx(Rest, 'https://', '', True);
+  // Find last colon for port
+  LastColon := 0;
+  for I := 1 to Length(Rest) do
+  begin
+    if Rest[I] = ':' then
+      LastColon := I;
+  end;
+  if LastColon > 0 then
+  begin
+    Host := Copy(Rest, 1, LastColon - 1);
+    Port := Copy(Rest, LastColon + 1, Length(Rest));
+  end else
+    Host := Rest;
+end;
+
 procedure InitializeWizard;
+var
+  PrevUrl: String;
+  PrevHost: String;
+  PrevPort: String;
 begin
   ServerPage := CreateInputQueryPage(wpSelectDir,
     'Server Configuration',
@@ -35,8 +99,18 @@ begin
     'The agent will connect to this server to report system information.');
   ServerPage.Add('Server address (e.g. 192.168.1.100):', False);
   ServerPage.Add('Server port:', False);
-  ServerPage.Values[0] := 'localhost';
-  ServerPage.Values[1] := '5000';
+
+  PrevUrl := GetExistingServerUrl();
+  if PrevUrl <> '' then
+  begin
+    ParseHostPort(PrevUrl, PrevHost, PrevPort);
+    ServerPage.Values[0] := PrevHost;
+    ServerPage.Values[1] := PrevPort;
+  end else
+  begin
+    ServerPage.Values[0] := 'localhost';
+    ServerPage.Values[1] := '5000';
+  end;
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;

@@ -323,6 +323,16 @@ public class SystemWatchDb
     {
         using var conn = new SqliteConnection(_connectionString);
         conn.Open();
+
+        // Auto-expire Pending commands older than 10 min, Running commands older than 30 min
+        var expireCmd = conn.CreateCommand();
+        expireCmd.CommandText = """
+            UPDATE Commands SET Status = 'Failed', Error = 'Expired: command timed out'
+            WHERE (Status = 'Pending' AND (julianday('now') - julianday(CreatedAt)) * 1440 > 10)
+               OR (Status = 'Running' AND (julianday('now') - julianday(CreatedAt)) * 1440 > 30)
+            """;
+        expireCmd.ExecuteNonQuery();
+
         var cmd = conn.CreateCommand();
         cmd.CommandText = "SELECT CommandId, CommandType, Payload FROM Commands WHERE AgentId = $id AND Status = 'Pending'";
         cmd.Parameters.AddWithValue("$id", agentId);
@@ -342,6 +352,20 @@ public class SystemWatchDb
         return list;
     }
 
+    public void MarkCommandsRunning(List<string> commandIds)
+    {
+        if (commandIds.Count == 0) return;
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        foreach (var id in commandIds)
+        {
+            var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE Commands SET Status = 'Running' WHERE CommandId = $cid AND Status = 'Pending'";
+            cmd.Parameters.AddWithValue("$cid", id);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
     public void UpdateCommandResult(string commandId, bool success, string? output, string? error)
     {
         using var conn = new SqliteConnection(_connectionString);
@@ -356,5 +380,62 @@ public class SystemWatchDb
         cmd.Parameters.AddWithValue("$error", (object?)error ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$cid", commandId);
         cmd.ExecuteNonQuery();
+    }
+
+    public void DeleteMachine(string agentId)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        using var tx = conn.BeginTransaction();
+
+        foreach (var table in new[] { "Software", "OsUpdates", "OtelCollectors", "Commands" })
+        {
+            var cmd = conn.CreateCommand();
+            cmd.CommandText = $"DELETE FROM {table} WHERE AgentId = $id";
+            cmd.Parameters.AddWithValue("$id", agentId);
+            cmd.ExecuteNonQuery();
+        }
+
+        var delMachine = conn.CreateCommand();
+        delMachine.CommandText = "DELETE FROM Machines WHERE AgentId = $id";
+        delMachine.Parameters.AddWithValue("$id", agentId);
+        delMachine.ExecuteNonQuery();
+
+        tx.Commit();
+    }
+
+    public List<PendingCommand> GetRecentCommands(int limit = 50)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT c.CommandId, c.AgentId, c.CommandType, c.Payload, c.Status, c.Output, c.Error, c.CreatedAt,
+                   COALESCE(m.Hostname, c.AgentId) as Hostname
+            FROM Commands c
+            LEFT JOIN Machines m ON c.AgentId = m.AgentId
+            ORDER BY c.CreatedAt DESC
+            LIMIT $limit
+            """;
+        cmd.Parameters.AddWithValue("$limit", limit);
+
+        var list = new List<PendingCommand>();
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            list.Add(new PendingCommand
+            {
+                CommandId = reader.GetString(0),
+                AgentId = reader.GetString(1),
+                CommandType = reader.GetString(2),
+                Payload = reader.IsDBNull(3) ? "" : reader.GetString(3),
+                Status = Enum.TryParse<CommandStatus>(reader.GetString(4), out var s) ? s : CommandStatus.Pending,
+                Output = reader.IsDBNull(5) ? null : reader.GetString(5),
+                Error = reader.IsDBNull(6) ? null : reader.GetString(6),
+                CreatedAt = DateTime.Parse(reader.GetString(7)),
+                TargetHostname = reader.GetString(8)
+            });
+        }
+        return list;
     }
 }

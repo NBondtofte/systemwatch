@@ -19,7 +19,11 @@ public static class CommandExecutor
             "stop_otel" => StopOtelService(),
             "restart_otel" => RestartOtelService(),
             "update_agent" => UpdateAgent(payload),
+            "scan" => (true, "Scan triggered", ""),
             "run_command" => RunCustomCommand(payload),
+            "restart_machine" => RestartMachine(),
+            "shutdown_machine" => ShutdownMachine(),
+            "run_powershell" => RunPowerShell(payload),
             _ => (false, "", $"Unknown command type: {commandType}")
         };
     }
@@ -261,37 +265,89 @@ Write-Output ""OTel Collector updated""";
 
         var currentExe = Environment.ProcessPath ?? "";
         var currentDir = Path.GetDirectoryName(currentExe) ?? ".";
-        var updatePath = Path.Combine(currentDir, "SystemWatch.Agent.update");
+        var tempDir = Path.Combine(Path.GetTempPath(), "SystemWatchUpdate");
 
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
         {
-            var script = $@"
-$url = '{downloadUrl}'
-$updateZip = '{Path.Combine(currentDir, "agent-update.zip")}'
-$extractDir = '{Path.Combine(currentDir, "agent-update")}'
-Invoke-WebRequest -Uri $url -OutFile $updateZip
-if (Test-Path $extractDir) {{ Remove-Item $extractDir -Recurse -Force }}
-Expand-Archive $updateZip -DestinationPath $extractDir
-Stop-Service SystemWatchAgent -ErrorAction SilentlyContinue
-Start-Sleep -Seconds 2
-Copy-Item ""$extractDir\*"" -Destination '{currentDir}' -Recurse -Force
-Start-Service SystemWatchAgent -ErrorAction SilentlyContinue
-Remove-Item $updateZip -Force
-Remove-Item $extractDir -Recurse -Force
-Write-Output 'Agent updated successfully'";
-            return RunShell("powershell", $"-NoProfile -Command \"{script.Replace("\"", "\\\"")}\"");
+            var updateZip = Path.Combine(tempDir, "agent-update.zip");
+            var extractDir = Path.Combine(tempDir, "agent-files");
+            var batchScript = Path.Combine(tempDir, "do-update.cmd");
+
+            Directory.CreateDirectory(tempDir);
+
+            var dlResult = RunShell("powershell", $"-NoProfile -Command \"Invoke-WebRequest -Uri '{downloadUrl}' -OutFile '{updateZip}'\"");
+            if (!dlResult.success && !File.Exists(updateZip))
+                return (false, "", $"Download failed: {dlResult.error}");
+
+            var batch = $@"@echo off
+timeout /t 5 /nobreak >nul
+if exist ""{extractDir}"" rmdir /s /q ""{extractDir}""
+powershell -NoProfile -Command ""Expand-Archive -Path '{updateZip}' -DestinationPath '{extractDir}' -Force""
+sc stop ""SystemWatch Agent"" >nul 2>&1
+timeout /t 5 /nobreak >nul
+xcopy /s /y /q ""{extractDir}\*"" ""{currentDir}\""
+sc start ""SystemWatch Agent"" >nul 2>&1
+del ""{updateZip}"" >nul 2>&1
+rmdir /s /q ""{extractDir}"" >nul 2>&1
+del ""%~f0"" >nul 2>&1
+";
+            File.WriteAllText(batchScript, batch);
+
+            RunShell("cmd", $"/c start /b \"\" \"{batchScript}\"");
+
+            return (true, "Agent update downloaded. Service will restart in ~10 seconds.", "");
         }
 
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
         {
-            var script = $"wget -O /tmp/agent-update.tar.gz '{downloadUrl}' && " +
-                         $"systemctl stop systemwatch-agent; " +
-                         $"tar -xzf /tmp/agent-update.tar.gz -C '{currentDir}' && " +
-                         $"systemctl start systemwatch-agent && " +
-                         $"rm -f /tmp/agent-update.tar.gz && echo 'Agent updated successfully'";
-            return RunShell("bash", $"-c \"{script}\"");
+            var script = $@"#!/bin/bash
+wget -O /tmp/agent-update.tar.gz '{downloadUrl}'
+sleep 2
+systemctl stop systemwatch-agent
+tar -xzf /tmp/agent-update.tar.gz -C '{currentDir}'
+systemctl start systemwatch-agent
+rm -f /tmp/agent-update.tar.gz
+";
+            var scriptPath = "/tmp/sw-update.sh";
+            File.WriteAllText(scriptPath, script);
+            RunShell("chmod", $"+x {scriptPath}");
+            RunShell("bash", $"-c \"nohup {scriptPath} &\"");
+
+            return (true, "Agent update downloaded. Service will restart in ~10 seconds.", "");
         }
 
+        return (false, "", "Unsupported OS");
+    }
+
+    private static (bool, string, string) RestartMachine()
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            return RunShell("shutdown", "/r /t 30 /c \"SystemWatch: Restart requested\"");
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+            return RunShell("shutdown", "-r +1 \"SystemWatch: Restart requested\"");
+        return (false, "", "Unsupported OS");
+    }
+
+    private static (bool, string, string) ShutdownMachine()
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            return RunShell("shutdown", "/s /t 30 /c \"SystemWatch: Shutdown requested\"");
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+            return RunShell("shutdown", "-h +1 \"SystemWatch: Shutdown requested\"");
+        return (false, "", "Unsupported OS");
+    }
+
+    private static (bool, string, string) RunPowerShell(string payload)
+    {
+        var options = JsonSerializer.Deserialize<JsonElement>(payload);
+        var script = options.TryGetProperty("script", out var s) ? s.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(script))
+            return (false, "", "script is required");
+
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            return RunShell("powershell", $"-NoProfile -Command \"{script.Replace("\"", "\\\"")}\"");
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+            return RunShell("bash", $"-c \"{script.Replace("\"", "\\\"")}\"");
         return (false, "", "Unsupported OS");
     }
 

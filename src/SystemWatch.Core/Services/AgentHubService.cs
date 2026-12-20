@@ -104,6 +104,7 @@ public class AgentHubService : AgentHub.AgentHubBase
     public override Task<CommandResponse> GetPendingCommands(CommandRequest request, ServerCallContext context)
     {
         var pending = _db.GetPendingCommands(request.AgentId);
+        _db.MarkCommandsRunning(pending.Select(p => p.CommandId).ToList());
         var response = new CommandResponse();
         foreach (var p in pending)
         {
