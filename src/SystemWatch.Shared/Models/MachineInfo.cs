@@ -8,11 +8,13 @@ public class MachineInfo
     public string OsVersion { get; set; } = string.Empty;
     public string IpAddress { get; set; } = string.Empty;
     public string AgentVersion { get; set; } = string.Empty;
+    public bool RebootPending { get; set; }
     public DateTime LastSeen { get; set; }
     public MachineStatus Status { get; set; } = MachineStatus.Unknown;
     public string LastSeenFormatted => LastSeen == DateTime.MinValue ? "—" : LastSeen.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
     public List<SoftwareInfo> InstalledSoftware { get; set; } = new();
     public List<UpdateInfo> AvailableUpdates { get; set; } = new();
+    public List<ThirdPartyUpdateInfo> ThirdPartyUpdates { get; set; } = new();
     public OtelCollectorInfo? OtelCollector { get; set; }
 
     public int InstalledCount => InstalledSoftware.Count;
@@ -21,8 +23,12 @@ public class MachineInfo
         ? Math.Round((double)InstalledCount / (InstalledCount + MissingCount) * 100, 1)
         : 100;
     public string HealthDisplay => $"{HealthPercent:0}%";
-    public string AgentStateDisplay => Status == MachineStatus.Online ? "Active" : Status == MachineStatus.Offline ? "Offline" : Status.ToString();
-    public string AgentStateColor => Status == MachineStatus.Online ? "#22c55e" : "#ef4444";
+    public string AgentStateDisplay => RebootPending ? "Reboot Pending"
+        : Status == MachineStatus.Online ? "Active"
+        : Status == MachineStatus.Offline ? "Offline"
+        : Status.ToString();
+    public string AgentStateColor => RebootPending ? "#f59e0b"
+        : Status == MachineStatus.Online ? "#22c55e" : "#ef4444";
     public string OsDisplay => string.IsNullOrEmpty(OsVersion) ? OsType : $"{OsType} {OsVersion}";
     public string LastCheckIn
     {
@@ -62,6 +68,16 @@ public class UpdateInfo
     public string KbArticle { get; set; } = string.Empty;
     public bool IsSelected { get; set; }
     public string PatchStatusDisplay => "\u2718  Patch missing";
+}
+
+public class ThirdPartyUpdateInfo
+{
+    public string AppName { get; set; } = string.Empty;
+    public string AppId { get; set; } = string.Empty;
+    public string CurrentVersion { get; set; } = string.Empty;
+    public string AvailableVersion { get; set; } = string.Empty;
+    public string Source { get; set; } = string.Empty;
+    public bool IsSelected { get; set; }
 }
 
 public class OtelCollectorInfo
@@ -106,10 +122,12 @@ public class PendingCommand
         "restart_machine" => "Restart Machine",
         "shutdown_machine" => "Shutdown Machine",
         "run_powershell" => "Remote Script",
+        "update_third_party" => "Update 3rd Party App",
         _ => CommandType
     };
     public string TimeDisplay => CreatedAt.ToLocalTime().ToString("HH:mm:ss");
-    public string ResultDisplay => Status == CommandStatus.Failed ? (Error ?? "Unknown error")
+    public string ResultDisplay => Status == CommandStatus.Failed
+            ? (!string.IsNullOrEmpty(Error) ? Error : !string.IsNullOrEmpty(Output) ? Output : "Unknown error")
         : Status == CommandStatus.Completed ? (Output ?? "OK")
         : Status == CommandStatus.Pending ? "Waiting for agent..."
         : Status == CommandStatus.Running ? "In progress..."

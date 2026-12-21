@@ -36,7 +36,7 @@ public class AgentHubService : AgentHub.AgentHubBase
 
     public override Task<HeartbeatResponse> Heartbeat(HeartbeatRequest request, ServerCallContext context)
     {
-        _db.UpdateLastSeen(request.AgentId);
+        _db.UpdateLastSeen(request.AgentId, request.RebootPending);
         var pending = _db.GetPendingCommands(request.AgentId);
         return Task.FromResult(new HeartbeatResponse
         {
@@ -99,6 +99,23 @@ public class AgentHubService : AgentHub.AgentHubBase
         _db.UpdateLastSeen(request.AgentId);
 
         return Task.FromResult(new ReportResponse { Success = true, Message = "OTel collector info updated" });
+    }
+
+    public override Task<ReportResponse> ReportThirdPartyUpdates(ThirdPartyUpdateReport request, ServerCallContext context)
+    {
+        var updates = request.Updates.Select(u => new ThirdPartyUpdateInfo
+        {
+            AppName = u.AppName,
+            AppId = u.AppId,
+            CurrentVersion = u.CurrentVersion,
+            AvailableVersion = u.AvailableVersion,
+            Source = u.Source
+        }).ToList();
+
+        _db.ReplaceThirdPartyUpdates(request.AgentId, updates);
+        _db.UpdateLastSeen(request.AgentId);
+
+        return Task.FromResult(new ReportResponse { Success = true, Message = $"Received {updates.Count} third-party updates" });
     }
 
     public override Task<CommandResponse> GetPendingCommands(CommandRequest request, ServerCallContext context)

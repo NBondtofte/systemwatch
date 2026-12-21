@@ -24,6 +24,7 @@ public static class CommandExecutor
             "restart_machine" => RestartMachine(),
             "shutdown_machine" => ShutdownMachine(),
             "run_powershell" => RunPowerShell(payload),
+            "update_third_party" => UpdateThirdPartyApp(payload),
             _ => (false, "", $"Unknown command type: {commandType}")
         };
     }
@@ -36,11 +37,14 @@ public static class CommandExecutor
 $Session = New-Object -ComObject Microsoft.Update.Session
 $Searcher = $Session.CreateUpdateSearcher()
 $Results = $Searcher.Search('IsInstalled=0')
+foreach ($update in $Results.Updates) { if (-not $update.EulaAccepted) { $update.AcceptEula() } }
 $Downloader = $Session.CreateUpdateDownloader()
 $Downloader.Updates = $Results.Updates
 $Downloader.Download()
 $Installer = New-Object -ComObject Microsoft.Update.Installer
 $Installer.Updates = $Results.Updates
+$Installer.IsForced = $true
+$Installer.ForceQuiet = $true
 $InstallResult = $Installer.Install()
 Write-Output ""Installed $($Results.Updates.Count) updates. Result: $($InstallResult.ResultCode)""";
             return RunShell("powershell", $"-NoProfile -Command \"{script.Replace("\"", "\\\"")}\"");
@@ -75,26 +79,108 @@ Write-Output ""Installed $($Results.Updates.Count) updates. Result: $($InstallRe
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
         {
             var idsJoined = string.Join("','", updateIds.Select(id => id.Replace("'", "''")));
-            var script = $@"
-$Session = New-Object -ComObject Microsoft.Update.Session
-$Searcher = $Session.CreateUpdateSearcher()
-$Results = $Searcher.Search('IsInstalled=0')
-$ToInstall = New-Object -ComObject Microsoft.Update.UpdateColl
-$targetIds = @('{idsJoined}')
-foreach ($update in $Results.Updates) {{
-    if ($targetIds -contains $update.Identity.UpdateID) {{
-        $ToInstall.Add($update) | Out-Null
+            var scriptPath = Path.Combine(Path.GetTempPath(), "sw_install_updates.ps1");
+            var logPath = Path.Combine(Path.GetTempPath(), "sw_install_updates.log");
+
+            var scriptContent = $@"
+$ErrorActionPreference = 'Stop'
+$log = '{logPath.Replace("'", "''")}'
+function Log($msg) {{ Add-Content -Path $log -Value $msg }}
+try {{
+    Log 'Starting update installation...'
+    $Session = New-Object -ComObject Microsoft.Update.Session
+    $Searcher = $Session.CreateUpdateSearcher()
+    $Results = $Searcher.Search('IsInstalled=0')
+    $ToInstall = New-Object -ComObject Microsoft.Update.UpdateColl
+    $targetIds = @('{idsJoined}')
+    foreach ($update in $Results.Updates) {{
+        if ($targetIds -contains $update.Identity.UpdateID) {{
+            if (-not $update.EulaAccepted) {{ $update.AcceptEula() }}
+            $ToInstall.Add($update) | Out-Null
+        }}
     }}
+    if ($ToInstall.Count -eq 0) {{ Log 'No matching updates found'; exit 1 }}
+    Log ""Downloading $($ToInstall.Count) update(s)...""
+    $Downloader = $Session.CreateUpdateDownloader()
+    $Downloader.Updates = $ToInstall
+    $dlResult = $Downloader.Download()
+    Log 'Download complete. Installing...'
+    $Installer = New-Object -ComObject Microsoft.Update.Installer
+    $Installer.Updates = $ToInstall
+    $Installer.IsForced = $true
+    $Installer.ForceQuiet = $true
+    $InstallResult = $Installer.Install()
+    $rc = $InstallResult.ResultCode
+    $rcText = switch($rc) {{ 2 {{'Succeeded'}} 3 {{'Succeeded with errors'}} 4 {{'Failed'}} 5 {{'Aborted'}} default {{'Unknown'}} }}
+    Log ""Installed $($ToInstall.Count) update(s). Result: $rcText ($rc)""
+    for ($i = 0; $i -lt $ToInstall.Count; $i++) {{
+        $ur = $InstallResult.GetUpdateResult($i)
+        $urc = $ur.ResultCode
+        $urcText = switch($urc) {{ 0 {{'Not started'}} 1 {{'In progress'}} 2 {{'Succeeded'}} 3 {{'Succeeded with errors'}} 4 {{'Failed'}} 5 {{'Aborted'}} default {{""Unknown ($urc)""}} }}
+        Log ""  $($ToInstall.Item($i).Title): $urcText (HResult: 0x$($ur.HResult.ToString('X8')))""
+    }}
+    if ($InstallResult.RebootRequired) {{ Log '*** REBOOT REQUIRED to complete installation ***' }}
+    $rebootPending = $false
+    if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') {{ $rebootPending = $true }}
+    if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') {{ $rebootPending = $true }}
+    if ($rebootPending -and -not $InstallResult.RebootRequired) {{ Log 'Note: System has a pending reboot from a previous operation' }}
+    if ($rc -ne 2 -and $rc -ne 3) {{ exit 1 }}
+}} catch {{
+    Log ""ERROR: $($_.Exception.Message)""
+    Log ""Type: $($_.Exception.GetType().FullName)""
+    if ($_.Exception.HResult) {{ Log ""HResult: 0x$($_.Exception.HResult.ToString('X8'))"" }}
+    exit 1
 }}
-if ($ToInstall.Count -eq 0) {{ Write-Output 'No matching updates found'; exit 1 }}
-$Downloader = $Session.CreateUpdateDownloader()
-$Downloader.Updates = $ToInstall
-$Downloader.Download()
-$Installer = New-Object -ComObject Microsoft.Update.Installer
-$Installer.Updates = $ToInstall
-$InstallResult = $Installer.Install()
-Write-Output ""Installed $($ToInstall.Count) updates. Result: $($InstallResult.ResultCode)""";
-            return RunShell("powershell", $"-NoProfile -Command \"{script.Replace("\"", "\\\"")}\"");
+";
+            File.WriteAllText(scriptPath, scriptContent);
+            if (File.Exists(logPath)) File.Delete(logPath);
+
+            // Try scheduled task as SYSTEM first (works when agent runs as service)
+            // Fall back to direct PowerShell if not running elevated
+            var taskName = "SystemWatchInstallUpdates";
+            var startTime = DateTime.Now.AddMinutes(1).ToString("HH:mm");
+            var createTask = RunShell("schtasks", $"/Create /TN \"{taskName}\" /TR \"powershell -NoProfile -ExecutionPolicy Bypass -File \\\"{scriptPath}\\\"\" /SC ONCE /ST {startTime} /RU SYSTEM /F");
+
+            if (createTask.success)
+            {
+                var runTask = RunShell("schtasks", $"/Run /TN \"{taskName}\"");
+                if (!runTask.success)
+                {
+                    RunShell("schtasks", $"/Delete /TN \"{taskName}\" /F");
+                    // Fall through to direct execution
+                }
+                else
+                {
+                    // Wait up to 60 minutes for cumulative updates
+                    for (int wait = 0; wait < 720; wait++)
+                    {
+                        System.Threading.Thread.Sleep(5000);
+                        if (File.Exists(logPath) && new FileInfo(logPath).Length > 0)
+                        {
+                            var logContent = File.ReadAllText(logPath);
+                            if (logContent.Contains("Result:") || logContent.Contains("ERROR:"))
+                                break;
+                        }
+                    }
+
+                    RunShell("schtasks", $"/Delete /TN \"{taskName}\" /F");
+
+                    var result = File.Exists(logPath) ? File.ReadAllText(logPath).Trim() : "No output from install task";
+                    try { File.Delete(scriptPath); File.Delete(logPath); } catch { }
+
+                    var failed = result.Contains("Result: Failed") || result.Contains("ERROR:");
+                    return (!failed, result, failed ? result : "");
+                }
+            }
+
+            // Fallback: run PowerShell directly (works when running elevated or as admin user)
+            var directResult = RunShell("powershell", $"-NoProfile -ExecutionPolicy Bypass -File \"{scriptPath}\"");
+            var logOutput = File.Exists(logPath) ? File.ReadAllText(logPath).Trim() : "";
+            var output = !string.IsNullOrEmpty(logOutput) ? logOutput : directResult.output;
+            try { File.Delete(scriptPath); File.Delete(logPath); } catch { }
+
+            var directFailed = output.Contains("Result: Failed") || output.Contains("ERROR:") || !directResult.success;
+            return (!directFailed, output, directFailed ? output : "");
         }
 
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
@@ -363,6 +449,27 @@ rm -f /tmp/agent-update.tar.gz /tmp/appsettings.backup.json
         return (false, "", "Unsupported OS");
     }
 
+    private static (bool, string, string) UpdateThirdPartyApp(string payload)
+    {
+        var options = JsonSerializer.Deserialize<JsonElement>(payload);
+        var appId = options.TryGetProperty("app_id", out var id) ? id.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(appId))
+            return (false, "", "app_id required");
+
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            return RunShell("winget", $"upgrade --id \"{appId}\" --accept-package-agreements --accept-source-agreements --silent");
+
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+        {
+            if (File.Exists("/usr/bin/apt"))
+                return RunShell("apt", $"install -y {appId}");
+            if (File.Exists("/usr/bin/dnf"))
+                return RunShell("dnf", $"install -y {appId}");
+        }
+
+        return (false, "", "Unsupported OS");
+    }
+
     private static (bool, string, string) RunCustomCommand(string payload)
     {
         var options = JsonSerializer.Deserialize<JsonElement>(payload);
@@ -390,9 +497,12 @@ rm -f /tmp/agent-update.tar.gz /tmp/appsettings.backup.json
 
             var output = process.StandardOutput.ReadToEnd();
             var error = process.StandardError.ReadToEnd();
-            process.WaitForExit(300000); // 5 min timeout
+            process.WaitForExit(3600000); // 60 min timeout
 
-            return (process.ExitCode == 0, output, error);
+            var success = process.ExitCode == 0;
+            if (!success && string.IsNullOrEmpty(error) && !string.IsNullOrEmpty(output))
+                error = output;
+            return (success, output, error);
         }
         catch (Exception ex)
         {

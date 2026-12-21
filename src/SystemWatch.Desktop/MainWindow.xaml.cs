@@ -163,6 +163,7 @@ public partial class MainWindow : Window
         {
             m.InstalledSoftware = _db.GetSoftware(m.AgentId);
             m.AvailableUpdates = _db.GetOsUpdates(m.AgentId);
+            m.ThirdPartyUpdates = _db.GetThirdPartyUpdates(m.AgentId);
             m.OtelCollector = _db.GetOtelCollector(m.AgentId);
         }
 
@@ -425,6 +426,14 @@ public partial class MainWindow : Window
         UpdatesGrid.ItemsSource = machine.AvailableUpdates;
         UpdateSelectionCount.Text = $"{machine.AvailableUpdates.Count} available";
         UpdateSearch.Text = "";
+
+        ThirdPartyGrid.ItemsSource = machine.ThirdPartyUpdates;
+        ThirdPartyCount.Text = machine.ThirdPartyUpdates.Count > 0
+            ? $"{machine.ThirdPartyUpdates.Count} updates available"
+            : "No updates";
+        ThirdPartyEmpty.Visibility = machine.ThirdPartyUpdates.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ThirdPartyGrid.Visibility = machine.ThirdPartyUpdates.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ThirdPartySearchBox.Text = "";
 
         var otel = machine.OtelCollector;
         if (otel != null)
@@ -845,6 +854,16 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ActivityResult_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (sender is System.Windows.Controls.TextBlock tb && tb.Tag is PendingCommand cmd)
+        {
+            var result = !string.IsNullOrEmpty(cmd.Output) ? cmd.Output : cmd.Error ?? "No details";
+            MessageBox.Show(result, $"{cmd.CommandDisplay} — {cmd.TargetHostname}", MessageBoxButton.OK,
+                cmd.Status == CommandStatus.Failed ? MessageBoxImage.Error : MessageBoxImage.Information);
+        }
+    }
+
     // ── Software search ──
 
     private void SoftwareSearch_TextChanged(object sender, TextChangedEventArgs e)
@@ -925,6 +944,53 @@ public partial class MainWindow : Window
     }
 
     private void UpdatesGrid_SelectionChanged(object sender, SelectionChangedEventArgs e) { }
+
+    private void ThirdPartySearch_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_selectedMachine == null) return;
+        var search = ThirdPartySearchBox.Text;
+
+        if (string.IsNullOrWhiteSpace(search))
+        {
+            ThirdPartyGrid.ItemsSource = _selectedMachine.ThirdPartyUpdates;
+            ThirdPartyCount.Text = $"{_selectedMachine.ThirdPartyUpdates.Count} updates available";
+        }
+        else
+        {
+            var filtered = _selectedMachine.ThirdPartyUpdates
+                .Where(u => u.AppName.Contains(search, StringComparison.OrdinalIgnoreCase)
+                         || u.AppId.Contains(search, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            ThirdPartyGrid.ItemsSource = filtered;
+            ThirdPartyCount.Text = $"{filtered.Count} of {_selectedMachine.ThirdPartyUpdates.Count}";
+        }
+    }
+
+    private void UpdateThirdPartyApps_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedMachine == null) return;
+        var selected = _selectedMachine.ThirdPartyUpdates.Where(u => u.IsSelected).ToList();
+        if (selected.Count == 0)
+        {
+            MessageBox.Show("Select apps to update.", "No Selection", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var appIds = selected.Select(s => s.AppId).ToList();
+        var payload = System.Text.Json.JsonSerializer.Serialize(new { app_ids = appIds });
+        foreach (var appId in appIds)
+        {
+            var cmd = new PendingCommand
+            {
+                AgentId = _selectedMachine.AgentId,
+                CommandType = "update_third_party",
+                Payload = System.Text.Json.JsonSerializer.Serialize(new { app_id = appId })
+            };
+            _db.AddCommand(cmd);
+        }
+        RefreshMachines();
+        RefreshActivityLog();
+    }
 
     // ── OTel versions ──
 

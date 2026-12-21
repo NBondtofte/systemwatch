@@ -73,6 +73,29 @@ public class SystemWatchDb
             );
             """;
         cmd.ExecuteNonQuery();
+
+        var createTp = conn.CreateCommand();
+        createTp.CommandText = """
+            CREATE TABLE IF NOT EXISTS ThirdPartyUpdates (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                AgentId TEXT NOT NULL,
+                AppName TEXT NOT NULL,
+                AppId TEXT,
+                CurrentVersion TEXT,
+                AvailableVersion TEXT,
+                Source TEXT,
+                FOREIGN KEY (AgentId) REFERENCES Machines(AgentId)
+            );
+            """;
+        createTp.ExecuteNonQuery();
+
+        try
+        {
+            var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE Machines ADD COLUMN RebootPending INTEGER NOT NULL DEFAULT 0";
+            alter.ExecuteNonQuery();
+        }
+        catch { }
     }
 
     public void UpsertMachine(MachineInfo machine)
@@ -97,13 +120,14 @@ public class SystemWatchDb
         cmd.ExecuteNonQuery();
     }
 
-    public void UpdateLastSeen(string agentId)
+    public void UpdateLastSeen(string agentId, bool rebootPending = false)
     {
         using var conn = new SqliteConnection(_connectionString);
         conn.Open();
         var cmd = conn.CreateCommand();
-        cmd.CommandText = "UPDATE Machines SET LastSeen = $seen WHERE AgentId = $id";
+        cmd.CommandText = "UPDATE Machines SET LastSeen = $seen, RebootPending = $reboot WHERE AgentId = $id";
         cmd.Parameters.AddWithValue("$seen", DateTime.UtcNow.ToString("O"));
+        cmd.Parameters.AddWithValue("$reboot", rebootPending ? 1 : 0);
         cmd.Parameters.AddWithValue("$id", agentId);
         cmd.ExecuteNonQuery();
     }
@@ -135,7 +159,7 @@ public class SystemWatchDb
         using var conn = new SqliteConnection(_connectionString);
         conn.Open();
         var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT AgentId, Hostname, OsType, OsVersion, IpAddress, AgentVersion, LastSeen FROM Machines";
+        cmd.CommandText = "SELECT AgentId, Hostname, OsType, OsVersion, IpAddress, AgentVersion, LastSeen, RebootPending FROM Machines";
 
         var machines = new List<MachineInfo>();
         using var reader = cmd.ExecuteReader();
@@ -149,7 +173,8 @@ public class SystemWatchDb
                 OsVersion = reader.IsDBNull(3) ? "" : reader.GetString(3),
                 IpAddress = reader.IsDBNull(4) ? "" : reader.GetString(4),
                 AgentVersion = reader.IsDBNull(5) ? "" : reader.GetString(5),
-                LastSeen = DateTime.Parse(reader.GetString(6))
+                LastSeen = DateTime.Parse(reader.GetString(6)),
+                RebootPending = !reader.IsDBNull(7) && reader.GetInt32(7) == 1
             };
             var timeSinceLastSeen = DateTime.UtcNow - machine.LastSeen;
             machine.Status = timeSinceLastSeen.TotalMinutes < 5 ? MachineStatus.Online : MachineStatus.Offline;
@@ -260,6 +285,59 @@ public class SystemWatchDb
         return list;
     }
 
+    public void ReplaceThirdPartyUpdates(string agentId, List<ThirdPartyUpdateInfo> updates)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        using var tx = conn.BeginTransaction();
+
+        var deleteCmd = conn.CreateCommand();
+        deleteCmd.CommandText = "DELETE FROM ThirdPartyUpdates WHERE AgentId = $id";
+        deleteCmd.Parameters.AddWithValue("$id", agentId);
+        deleteCmd.ExecuteNonQuery();
+
+        foreach (var u in updates)
+        {
+            var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO ThirdPartyUpdates (AgentId, AppName, AppId, CurrentVersion, AvailableVersion, Source)
+                VALUES ($id, $name, $appid, $cur, $avail, $src)
+                """;
+            cmd.Parameters.AddWithValue("$id", agentId);
+            cmd.Parameters.AddWithValue("$name", u.AppName);
+            cmd.Parameters.AddWithValue("$appid", u.AppId);
+            cmd.Parameters.AddWithValue("$cur", u.CurrentVersion);
+            cmd.Parameters.AddWithValue("$avail", u.AvailableVersion);
+            cmd.Parameters.AddWithValue("$src", u.Source);
+            cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
+    }
+
+    public List<ThirdPartyUpdateInfo> GetThirdPartyUpdates(string agentId)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT AppName, AppId, CurrentVersion, AvailableVersion, Source FROM ThirdPartyUpdates WHERE AgentId = $id";
+        cmd.Parameters.AddWithValue("$id", agentId);
+
+        var list = new List<ThirdPartyUpdateInfo>();
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            list.Add(new ThirdPartyUpdateInfo
+            {
+                AppName = reader.GetString(0),
+                AppId = reader.IsDBNull(1) ? "" : reader.GetString(1),
+                CurrentVersion = reader.IsDBNull(2) ? "" : reader.GetString(2),
+                AvailableVersion = reader.IsDBNull(3) ? "" : reader.GetString(3),
+                Source = reader.IsDBNull(4) ? "" : reader.GetString(4)
+            });
+        }
+        return list;
+    }
+
     public void UpsertOtelCollector(string agentId, OtelCollectorInfo otel)
     {
         using var conn = new SqliteConnection(_connectionString);
@@ -329,7 +407,7 @@ public class SystemWatchDb
         expireCmd.CommandText = """
             UPDATE Commands SET Status = 'Failed', Error = 'Expired: command timed out'
             WHERE (Status = 'Pending' AND (julianday('now') - julianday(CreatedAt)) * 1440 > 10)
-               OR (Status = 'Running' AND (julianday('now') - julianday(CreatedAt)) * 1440 > 30)
+               OR (Status = 'Running' AND (julianday('now') - julianday(CreatedAt)) * 1440 > 90)
             """;
         expireCmd.ExecuteNonQuery();
 
@@ -388,7 +466,7 @@ public class SystemWatchDb
         conn.Open();
         using var tx = conn.BeginTransaction();
 
-        foreach (var table in new[] { "Software", "OsUpdates", "OtelCollectors", "Commands" })
+        foreach (var table in new[] { "Software", "OsUpdates", "ThirdPartyUpdates", "OtelCollectors", "Commands" })
         {
             var cmd = conn.CreateCommand();
             cmd.CommandText = $"DELETE FROM {table} WHERE AgentId = $id";

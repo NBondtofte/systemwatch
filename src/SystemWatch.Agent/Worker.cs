@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using Grpc.Net.Client;
+using Microsoft.Win32;
 using SystemWatch.Agent.Services;
 using SystemWatch.Shared.Protos;
 
@@ -33,7 +35,11 @@ public class Worker : BackgroundService
         {
             try
             {
-                var heartbeat = await _client.HeartbeatAsync(new HeartbeatRequest { AgentId = _agentId }, cancellationToken: stoppingToken);
+                var heartbeat = await _client.HeartbeatAsync(new HeartbeatRequest
+                {
+                    AgentId = _agentId,
+                    RebootPending = CheckRebootPending()
+                }, cancellationToken: stoppingToken);
 
                 if (heartbeat.HasPendingCommands)
                     await ProcessCommands(stoppingToken);
@@ -138,6 +144,27 @@ public class Worker : BackgroundService
         }
         catch (Exception ex) { _logger.LogError(ex, "Failed to report OS info"); }
 
+        // Third-party updates
+        try
+        {
+            var thirdParty = ThirdPartyUpdateScanner.GetAvailableUpdates();
+            var tpReport = new ThirdPartyUpdateReport { AgentId = _agentId };
+            foreach (var tp in thirdParty)
+            {
+                tpReport.Updates.Add(new ThirdPartyUpdate
+                {
+                    AppName = tp.AppName,
+                    AppId = tp.AppId,
+                    CurrentVersion = tp.CurrentVersion,
+                    AvailableVersion = tp.AvailableVersion,
+                    Source = tp.Source
+                });
+            }
+            await _client!.ReportThirdPartyUpdatesAsync(tpReport, cancellationToken: ct);
+            _logger.LogInformation("Reported {Count} third-party updates available", thirdParty.Count);
+        }
+        catch (Exception ex) { _logger.LogError(ex, "Failed to report third-party updates"); }
+
         // OTel Collector
         try
         {
@@ -162,25 +189,93 @@ public class Worker : BackgroundService
 
         foreach (var cmd in response.Commands)
         {
-            _logger.LogInformation("Executing command {CommandId}: {Type}", cmd.CommandId, cmd.CommandType);
-            var (success, output, error) = CommandExecutor.Execute(cmd.CommandType, cmd.Payload);
+            var isLongRunning = cmd.CommandType.Contains("install") || cmd.CommandType == "update_agent";
 
-            if (cmd.CommandType == "scan" || cmd.CommandType.Contains("otel"))
+            if (isLongRunning)
             {
-                try { await ReportAll(ct); } catch { }
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        _logger.LogInformation("Executing long-running command {CommandId}: {Type}", cmd.CommandId, cmd.CommandType);
+                        var (success, output, error) = CommandExecutor.Execute(cmd.CommandType, cmd.Payload);
+                        try { await ReportAll(ct); } catch { }
+                        await _client!.ReportCommandResultAsync(new CommandResultReport
+                        {
+                            AgentId = _agentId,
+                            CommandId = cmd.CommandId,
+                            Success = success,
+                            Output = output,
+                            Error = error
+                        }, cancellationToken: ct);
+                        _logger.LogInformation("Command {CommandId} completed: Success={Success}", cmd.CommandId, success);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "Long-running command {CommandId} failed", cmd.CommandId);
+                    }
+                }, ct);
             }
-
-            await _client.ReportCommandResultAsync(new CommandResultReport
+            else
             {
-                AgentId = _agentId,
-                CommandId = cmd.CommandId,
-                Success = success,
-                Output = output,
-                Error = error
-            }, cancellationToken: ct);
+                _logger.LogInformation("Executing command {CommandId}: {Type}", cmd.CommandId, cmd.CommandType);
+                var (success, output, error) = CommandExecutor.Execute(cmd.CommandType, cmd.Payload);
 
-            _logger.LogInformation("Command {CommandId} completed: Success={Success}", cmd.CommandId, success);
+                if (cmd.CommandType == "scan" || cmd.CommandType.Contains("otel"))
+                {
+                    try { await ReportAll(ct); } catch { }
+                }
+
+                await _client.ReportCommandResultAsync(new CommandResultReport
+                {
+                    AgentId = _agentId,
+                    CommandId = cmd.CommandId,
+                    Success = success,
+                    Output = output,
+                    Error = error
+                }, cancellationToken: ct);
+
+                _logger.LogInformation("Command {CommandId} completed: Success={Success}", cmd.CommandId, success);
+            }
         }
+    }
+
+    private static bool CheckRebootPending()
+    {
+        if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            return File.Exists("/var/run/reboot-required");
+        }
+
+        try
+        {
+            using var cbsKey = Registry.LocalMachine.OpenSubKey(
+                @"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending");
+            if (cbsKey != null) return true;
+        }
+        catch { }
+
+        try
+        {
+            using var wuKey = Registry.LocalMachine.OpenSubKey(
+                @"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired");
+            if (wuKey != null) return true;
+        }
+        catch { }
+
+        try
+        {
+            using var smKey = Registry.LocalMachine.OpenSubKey(
+                @"SYSTEM\CurrentControlSet\Control\Session Manager");
+            if (smKey != null)
+            {
+                var pfo = smKey.GetValue("PendingFileRenameOperations");
+                if (pfo is string[] ops && ops.Length > 0) return true;
+            }
+        }
+        catch { }
+
+        return false;
     }
 
     private static string GetLocalIp()

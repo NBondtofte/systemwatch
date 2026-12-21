@@ -651,7 +651,7 @@
                                                 </StackPanel>
                                             </Border>
                                             <DataGrid x:Name="UpdatesGrid" Style="{StaticResource StyledGrid}"
-                                                      IsReadOnly="False" SelectionChanged="UpdatesGrid_SelectionChanged">
+                                                      IsReadOnly="False" CanUserAddRows="False" SelectionChanged="UpdatesGrid_SelectionChanged">
                                                 <DataGrid.ColumnHeaderStyle>
                                                     <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource GridHeader}"/>
                                                 </DataGrid.ColumnHeaderStyle>
@@ -686,8 +686,38 @@
                                 <!-- 3rd Party Apps Tab -->
                                 <TabItem Header="3rd Party Apps">
                                     <Border Background="#0d0f14">
-                                        <TextBlock Text="Third-party application patches will appear here when available."
-                                                   Foreground="#5a6178" FontSize="13" Margin="20,20" VerticalAlignment="Top"/>
+                                        <Grid>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="*"/>
+                                            </Grid.RowDefinitions>
+                                            <StackPanel Orientation="Horizontal" Margin="16,12">
+                                                <TextBox x:Name="ThirdPartySearchBox" Width="250" Padding="8,6" FontSize="12"
+                                                         Background="#161822" Foreground="#e2e8f0" BorderBrush="#1e2130"
+                                                         Tag="Search apps..." TextChanged="ThirdPartySearch_TextChanged"/>
+                                                <TextBlock x:Name="ThirdPartyCount" Foreground="#5a6178" FontSize="12"
+                                                           VerticalAlignment="Center" Margin="16,0,0,0"/>
+                                                <Button Content="Update Selected" Style="{StaticResource PrimaryButton}"
+                                                        Click="UpdateThirdPartyApps_Click" Padding="12,5" FontSize="11" Margin="16,0,0,0"/>
+                                            </StackPanel>
+                                            <DataGrid x:Name="ThirdPartyGrid" Grid.Row="1" Style="{StaticResource StyledGrid}"
+                                                      IsReadOnly="False" CanUserAddRows="False">
+                                                <DataGrid.ColumnHeaderStyle>
+                                                    <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource GridHeader}"/>
+                                                </DataGrid.ColumnHeaderStyle>
+                                                <DataGrid.Columns>
+                                                    <DataGridCheckBoxColumn Header="" Binding="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="36"/>
+                                                    <DataGridTextColumn Header="APPLICATION" Binding="{Binding AppName}" Width="*" IsReadOnly="True"/>
+                                                    <DataGridTextColumn Header="CURRENT VERSION" Binding="{Binding CurrentVersion}" Width="140" IsReadOnly="True"/>
+                                                    <DataGridTextColumn Header="AVAILABLE VERSION" Binding="{Binding AvailableVersion}" Width="140" IsReadOnly="True"/>
+                                                    <DataGridTextColumn Header="SOURCE" Binding="{Binding Source}" Width="90" IsReadOnly="True"/>
+                                                </DataGrid.Columns>
+                                            </DataGrid>
+                                            <TextBlock x:Name="ThirdPartyEmpty" Grid.Row="1"
+                                                       Text="No third-party updates available. Run 'Refresh All' to scan."
+                                                       Foreground="#5a6178" FontSize="13" Margin="20,20" VerticalAlignment="Top"
+                                                       Visibility="Collapsed"/>
+                                        </Grid>
                                     </Border>
                                 </TabItem>
 
@@ -875,8 +905,15 @@
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding ResultDisplay}" Foreground="#8b92a5" FontSize="11"
-                                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding ResultDisplay}"
-                                                   MaxWidth="600"/>
+                                                   TextTrimming="CharacterEllipsis" Cursor="Hand"
+                                                   MouseLeftButtonDown="ActivityResult_Click"
+                                                   Tag="{Binding}">
+                                            <TextBlock.ToolTip>
+                                                <ToolTip MaxWidth="600">
+                                                    <TextBlock Text="{Binding ResultDisplay}" TextWrapping="Wrap" Foreground="#e2e8f0"/>
+                                                </ToolTip>
+                                            </TextBlock.ToolTip>
+                                        </TextBlock>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
