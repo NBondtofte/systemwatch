@@ -36,6 +36,8 @@ message HeartbeatRequest {
 message HeartbeatResponse {
   bool acknowledged = 1;
   bool has_pending_commands = 2;
+  string latest_agent_version = 3;
+  string agent_update_url = 4;
 }
 
 message SoftwareReport {

@@ -487,7 +487,13 @@ rm -f /tmp/agent-update.tar.gz /tmp/appsettings.backup.json
             return (false, "", "script is required");
 
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-            return RunShell("powershell", $"-NoProfile -Command \"{script.Replace("\"", "\\\"")}\"");
+        {
+            var scriptPath = Path.Combine(Path.GetTempPath(), $"sw-script-{Guid.NewGuid():N}.ps1");
+            File.WriteAllText(scriptPath, script);
+            var result = RunShell("powershell", $"-NoProfile -ExecutionPolicy Bypass -File \"{scriptPath}\"");
+            try { File.Delete(scriptPath); } catch { }
+            return result;
+        }
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
             return RunShell("bash", $"-c \"{script.Replace("\"", "\\\"")}\"");
         return (false, "", "Unsupported OS");

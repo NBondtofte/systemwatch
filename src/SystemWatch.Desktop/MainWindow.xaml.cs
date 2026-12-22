@@ -830,17 +830,18 @@ public partial class MainWindow : Window
             if (confirm == MessageBoxResult.Yes)
             {
                 var localIp = GetLocalIp();
-                var zipName = "SystemWatchAgent-win-x64.zip";
-                var downloadUrl = $"http://{localIp}:5000/agent-update/{zipName}";
+                var downloadUrl = $"http://{localIp}:5000/agent-update/SystemWatchAgent-win-x64.zip";
                 var serverUrl = $"http://{localIp}:5000";
+
+                var updateScript = GenerateAgentUpdateScript(downloadUrl, serverUrl);
 
                 foreach (var machine in selected)
                 {
                     _db.AddCommand(new PendingCommand
                     {
                         AgentId = machine.AgentId,
-                        CommandType = "update_agent",
-                        Payload = JsonSerializer.Serialize(new { download_url = downloadUrl, server_url = serverUrl })
+                        CommandType = "run_powershell",
+                        Payload = JsonSerializer.Serialize(new { script = updateScript })
                     });
                 }
                 StatusText.Text = $"Agent deploy queued for {selected.Count} machine(s)";
@@ -850,6 +851,80 @@ public partial class MainWindow : Window
         {
             MessageBox.Show($"Error: {ex.Message}", "Deploy Agent Error", MessageBoxButton.OK, MessageBoxImage.Error);
         }
+    }
+
+    private static string GenerateAgentUpdateScript(string downloadUrl, string serverUrl)
+    {
+        var script = @"
+$ErrorActionPreference = 'Stop'
+$tempDir = Join-Path $env:TEMP 'SystemWatchUpdate'
+$zipPath = Join-Path $tempDir 'agent-update.zip'
+$extractDir = Join-Path $tempDir 'agent-files'
+$scriptPath = Join-Path $tempDir 'do-update.ps1'
+$downloadUrl = '__DOWNLOAD_URL__'
+$serverUrl = '__SERVER_URL__'
+
+# Find install dir
+$installDir = if (Test-Path (Join-Path $env:ProgramFiles 'SystemWatch Agent')) {
+    Join-Path $env:ProgramFiles 'SystemWatch Agent'
+} else {
+    Split-Path -Parent ([System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)
+}
+
+New-Item -ItemType Directory -Force -Path $tempDir | Out-Null
+
+# Download ZIP from manager
+Write-Output ""Downloading from $downloadUrl...""
+Invoke-WebRequest -Uri $downloadUrl -OutFile $zipPath -UseBasicParsing
+if (-not (Test-Path $zipPath)) { throw 'Download failed' }
+$size = [math]::Round((Get-Item $zipPath).Length / 1MB, 1)
+Write-Output ""Downloaded $size MB""
+
+# Write update script (runs as scheduled task, detached from agent service)
+$updateScript = @""
+Start-Sleep -Seconds 5
+`$installDir = '$($installDir -replace ""'"", ""''"")'
+`$tempDir = '$($tempDir -replace ""'"", ""''"")'
+`$serverUrl = '$serverUrl'
+`$zipPath = Join-Path `$tempDir 'agent-update.zip'
+`$extractDir = Join-Path `$tempDir 'agent-files'
+`$configFile = Join-Path `$installDir 'appsettings.json'
+`$configBackup = Join-Path `$tempDir 'appsettings.backup.json'
+
+try {
+    if (Test-Path `$configFile) { Copy-Item `$configFile `$configBackup -Force }
+    Stop-Service 'SystemWatch Agent' -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 5
+    if (Test-Path `$extractDir) { Remove-Item `$extractDir -Recurse -Force }
+    Expand-Archive -Path `$zipPath -DestinationPath `$extractDir -Force
+    Copy-Item (Join-Path `$extractDir '*') `$installDir -Recurse -Force
+    if (Test-Path `$configBackup) {
+        `$cfg = Get-Content `$configBackup -Raw | ConvertFrom-Json
+        `$cfg.ServerUrl = `$serverUrl
+        `$cfg | ConvertTo-Json -Depth 10 | Set-Content `$configFile -Encoding UTF8
+    }
+    Start-Service 'SystemWatch Agent'
+} catch {
+    if (Test-Path `$configBackup) { Copy-Item `$configBackup `$configFile -Force }
+    Start-Service 'SystemWatch Agent' -ErrorAction SilentlyContinue
+} finally {
+    Remove-Item `$tempDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+""@
+
+Set-Content -Path $scriptPath -Value $updateScript
+
+# Create scheduled task to run as SYSTEM (independent of agent service)
+$taskName = 'SystemWatchAgentUpdate'
+$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ""-NoProfile -ExecutionPolicy Bypass -File `""$scriptPath`""""
+$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddSeconds(10)
+$principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
+Start-ScheduledTask -TaskName $taskName
+
+Write-Output ""Agent update scheduled. Service will restart in ~20 seconds. Install dir: $installDir""
+";
+        return script.Replace("__DOWNLOAD_URL__", downloadUrl).Replace("__SERVER_URL__", serverUrl);
     }
 
     private void CtxConfigureOtel_Click(object sender, RoutedEventArgs e)
@@ -1126,6 +1201,10 @@ public partial class MainWindow : Window
                 }
             }
             AgentUpdateStatus.Text = _latestAgentDownloadUrl != null ? "Available" : "";
+
+            var localIp = GetLocalIp();
+            var updateUrl = $"http://{localIp}:5000/agent-update/SystemWatchAgent-win-x64.zip";
+            _db.SetLatestAgentUpdate(tag.TrimStart('v'), updateUrl);
         }
         catch
         {

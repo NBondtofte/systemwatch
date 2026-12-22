@@ -96,6 +96,49 @@ public class SystemWatchDb
             alter.ExecuteNonQuery();
         }
         catch { }
+
+        var createSettings = conn.CreateCommand();
+        createSettings.CommandText = """
+            CREATE TABLE IF NOT EXISTS Settings (
+                Key TEXT PRIMARY KEY,
+                Value TEXT NOT NULL
+            );
+            """;
+        createSettings.ExecuteNonQuery();
+    }
+
+    public void SetSetting(string key, string value)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = "INSERT INTO Settings (Key, Value) VALUES ($key, $val) ON CONFLICT(Key) DO UPDATE SET Value = $val";
+        cmd.Parameters.AddWithValue("$key", key);
+        cmd.Parameters.AddWithValue("$val", value);
+        cmd.ExecuteNonQuery();
+    }
+
+    public string? GetSetting(string key)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT Value FROM Settings WHERE Key = $key";
+        cmd.Parameters.AddWithValue("$key", key);
+        return cmd.ExecuteScalar() as string;
+    }
+
+    public (string version, string url) GetLatestAgentUpdate()
+    {
+        var version = GetSetting("LatestAgentVersion") ?? "";
+        var url = GetSetting("AgentUpdateUrl") ?? "";
+        return (version, url);
+    }
+
+    public void SetLatestAgentUpdate(string version, string url)
+    {
+        SetSetting("LatestAgentVersion", version);
+        SetSetting("AgentUpdateUrl", url);
     }
 
     public void UpsertMachine(MachineInfo machine)

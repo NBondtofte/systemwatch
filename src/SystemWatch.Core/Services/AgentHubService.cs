@@ -38,11 +38,21 @@ public class AgentHubService : AgentHub.AgentHubBase
     {
         _db.UpdateLastSeen(request.AgentId, request.RebootPending);
         var pending = _db.GetPendingCommands(request.AgentId);
-        return Task.FromResult(new HeartbeatResponse
+
+        var response = new HeartbeatResponse
         {
             Acknowledged = true,
             HasPendingCommands = pending.Count > 0
-        });
+        };
+
+        var (version, url) = _db.GetLatestAgentUpdate();
+        if (!string.IsNullOrEmpty(version))
+        {
+            response.LatestAgentVersion = version;
+            response.AgentUpdateUrl = url;
+        }
+
+        return Task.FromResult(response);
     }
 
     public override Task<ReportResponse> ReportSoftware(SoftwareReport request, ServerCallContext context)

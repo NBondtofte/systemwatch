@@ -11,7 +11,12 @@ public class Worker : BackgroundService
     private readonly ILogger<Worker> _logger;
     private readonly IConfiguration _config;
     private string _agentId = string.Empty;
+    private string _serverUrl = "";
     private AgentHub.AgentHubClient? _client;
+    private bool _updateInProgress;
+
+    private static readonly string OwnVersion = System.Reflection.Assembly.GetExecutingAssembly()
+        .GetName().Version?.ToString(3) ?? "0.0.0";
 
     public Worker(ILogger<Worker> logger, IConfiguration config)
     {
@@ -21,8 +26,8 @@ public class Worker : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var serverUrl = _config["ServerUrl"] ?? "http://localhost:5000";
-        var channel = GrpcChannel.ForAddress(serverUrl);
+        _serverUrl = _config["ServerUrl"] ?? "http://localhost:5000";
+        var channel = GrpcChannel.ForAddress(_serverUrl);
         _client = new AgentHub.AgentHubClient(channel);
 
         await Register(stoppingToken);
@@ -43,6 +48,9 @@ public class Worker : BackgroundService
 
                 if (heartbeat.HasPendingCommands)
                     await ProcessCommands(stoppingToken);
+
+                if (!_updateInProgress && !string.IsNullOrEmpty(heartbeat.LatestAgentVersion))
+                    CheckAutoUpdate(heartbeat.LatestAgentVersion, heartbeat.AgentUpdateUrl);
 
                 if (DateTime.UtcNow - lastReport > reportInterval)
                 {
@@ -276,6 +284,36 @@ public class Worker : BackgroundService
         catch { }
 
         return false;
+    }
+
+    private void CheckAutoUpdate(string latestVersion, string updateUrl)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(updateUrl)) return;
+
+            var current = new Version(OwnVersion);
+            var latest = new Version(latestVersion);
+
+            if (latest <= current) return;
+
+            _logger.LogInformation("Auto-update: newer version available ({Latest} > {Current}). Updating...",
+                latestVersion, OwnVersion);
+            _updateInProgress = true;
+
+            _ = Task.Run(() =>
+            {
+                var (success, output, error) = CommandExecutor.Execute("update_agent",
+                    System.Text.Json.JsonSerializer.Serialize(new { download_url = updateUrl, server_url = _serverUrl }));
+                _logger.LogInformation("Auto-update result: Success={Success}, Output={Output}, Error={Error}",
+                    success, output, error);
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Auto-update check failed");
+            _updateInProgress = false;
+        }
     }
 
     private static string GetLocalIp()
