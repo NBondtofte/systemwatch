@@ -141,6 +141,18 @@ public class SystemWatchDb
         SetSetting("AgentUpdateUrl", url);
     }
 
+    public void SetLatestAgentUpdateLinux(string url)
+    {
+        SetSetting("AgentUpdateUrlLinux", url);
+    }
+
+    public string GetAgentUpdateUrl(string agentId)
+    {
+        var machine = GetAllMachines().FirstOrDefault(m => m.AgentId == agentId);
+        var isLinux = machine?.OsType?.Contains("Linux", StringComparison.OrdinalIgnoreCase) == true;
+        return GetSetting(isLinux ? "AgentUpdateUrlLinux" : "AgentUpdateUrl") ?? "";
+    }
+
     public void UpsertMachine(MachineInfo machine)
     {
         using var conn = new SqliteConnection(_connectionString);

@@ -45,11 +45,11 @@ public class AgentHubService : AgentHub.AgentHubBase
             HasPendingCommands = pending.Count > 0
         };
 
-        var (version, url) = _db.GetLatestAgentUpdate();
+        var (version, _) = _db.GetLatestAgentUpdate();
         if (!string.IsNullOrEmpty(version))
         {
             response.LatestAgentVersion = version;
-            response.AgentUpdateUrl = url;
+            response.AgentUpdateUrl = _db.GetAgentUpdateUrl(request.AgentId);
         }
 
         return Task.FromResult(response);

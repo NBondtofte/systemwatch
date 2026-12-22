@@ -24,6 +24,7 @@ public partial class MainWindow : Window
     private MachineInfo? _selectedMachine;
     private WebApplication? _grpcServer;
     private string? _latestAgentDownloadUrl;
+    private string? _latestAgentDownloadUrlLinux;
     private string _updateDir = "";
 
     public MainWindow()
@@ -78,7 +79,11 @@ public partial class MainWindow : Window
             {
                 options.ListenAnyIP(5000, lo =>
                 {
-                    lo.Protocols = Microsoft.AspNetCore.Server.Kestrel.Core.HttpProtocols.Http1AndHttp2;
+                    lo.Protocols = Microsoft.AspNetCore.Server.Kestrel.Core.HttpProtocols.Http2;
+                });
+                options.ListenAnyIP(5001, lo =>
+                {
+                    lo.Protocols = Microsoft.AspNetCore.Server.Kestrel.Core.HttpProtocols.Http1;
                 });
             });
             builder.Services.AddGrpc();
@@ -801,21 +806,29 @@ public partial class MainWindow : Window
 
         try
         {
-            var agentZip = System.IO.Path.Combine(_updateDir, "SystemWatchAgent-win-x64.zip");
-            if (!System.IO.File.Exists(agentZip))
+            var needsLinux = selected.Any(m => m.OsType?.Contains("Linux", StringComparison.OrdinalIgnoreCase) == true);
+            var needsWindows = selected.Any(m => m.OsType?.Contains("Linux", StringComparison.OrdinalIgnoreCase) != true);
+            var winZip = System.IO.Path.Combine(_updateDir, "SystemWatchAgent-win-x64.zip");
+            var linuxTar = System.IO.Path.Combine(_updateDir, "SystemWatchAgent-linux-x64.tar.gz");
+            var missingWin = needsWindows && !System.IO.File.Exists(winZip);
+            var missingLinux = needsLinux && !System.IO.File.Exists(linuxTar);
+
+            if (missingWin || missingLinux)
             {
                 if (string.IsNullOrEmpty(_latestAgentDownloadUrl))
                     await CheckLatestAgentRelease();
 
-                if (string.IsNullOrEmpty(_latestAgentDownloadUrl))
+                if ((missingWin && string.IsNullOrEmpty(_latestAgentDownloadUrl)) ||
+                    (missingLinux && string.IsNullOrEmpty(_latestAgentDownloadUrlLinux)))
                 {
                     MessageBox.Show("No agent release found on GitHub.\n\nPush a tag (e.g. v1.0.1) to trigger a release build.",
                         "No Release", MessageBoxButton.OK, MessageBoxImage.Information);
                     return;
                 }
 
+                var platforms = (missingWin && missingLinux) ? "Windows + Linux" : missingLinux ? "Linux" : "Windows";
                 var dl = MessageBox.Show(
-                    $"Agent package not cached locally.\n\nDownload latest release from GitHub?",
+                    $"Agent package for {platforms} not cached locally.\n\nDownload latest release from GitHub?",
                     "Download Agent", MessageBoxButton.YesNo, MessageBoxImage.Question);
                 if (dl != MessageBoxResult.Yes) return;
 
@@ -830,13 +843,17 @@ public partial class MainWindow : Window
             if (confirm == MessageBoxResult.Yes)
             {
                 var localIp = GetLocalIp();
-                var downloadUrl = $"http://{localIp}:5000/agent-update/SystemWatchAgent-win-x64.zip";
                 var serverUrl = $"http://{localIp}:5000";
-
-                var updateScript = GenerateAgentUpdateScript(downloadUrl, serverUrl);
 
                 foreach (var machine in selected)
                 {
+                    var isLinux = machine.OsType?.Contains("Linux", StringComparison.OrdinalIgnoreCase) == true;
+                    var fileName = isLinux ? "SystemWatchAgent-linux-x64.tar.gz" : "SystemWatchAgent-win-x64.zip";
+                    var downloadUrl = $"http://{localIp}:5001/agent-update/{fileName}";
+                    var updateScript = isLinux
+                        ? GenerateLinuxUpdateScript(downloadUrl, serverUrl)
+                        : GenerateWindowsUpdateScript(downloadUrl, serverUrl);
+
                     _db.AddCommand(new PendingCommand
                     {
                         AgentId = machine.AgentId,
@@ -853,7 +870,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private static string GenerateAgentUpdateScript(string downloadUrl, string serverUrl)
+    private static string GenerateWindowsUpdateScript(string downloadUrl, string serverUrl)
     {
         var script = @"
 $ErrorActionPreference = 'Stop'
@@ -925,6 +942,78 @@ Start-ScheduledTask -TaskName $taskName
 Write-Output ""Agent update scheduled. Service will restart in ~20 seconds. Install dir: $installDir""
 ";
         return script.Replace("__DOWNLOAD_URL__", downloadUrl).Replace("__SERVER_URL__", serverUrl);
+    }
+
+    private static string GenerateLinuxUpdateScript(string downloadUrl, string serverUrl)
+    {
+        return $@"#!/bin/bash
+set -e
+TEMP_DIR=/tmp/SystemWatchUpdate
+ARCHIVE=$TEMP_DIR/agent-update.tar.gz
+EXTRACT_DIR=$TEMP_DIR/agent-files
+
+# Find install dir
+if [ -d /opt/systemwatch-agent ]; then
+    INSTALL_DIR=/opt/systemwatch-agent
+else
+    INSTALL_DIR=$(dirname $(readlink -f /proc/$PPID/exe 2>/dev/null || echo /opt/systemwatch-agent))
+fi
+
+mkdir -p $TEMP_DIR
+
+# Download from manager
+echo ""Downloading from {downloadUrl}...""
+wget -q -O $ARCHIVE '{downloadUrl}' || curl -sL -o $ARCHIVE '{downloadUrl}'
+echo ""Downloaded $(du -h $ARCHIVE | cut -f1)""
+
+# Write update script (runs detached)
+cat > $TEMP_DIR/do-update.sh << 'UPDATEEOF'
+#!/bin/bash
+sleep 5
+INSTALL_DIR=""$1""
+TEMP_DIR=""$2""
+SERVER_URL=""$3""
+ARCHIVE=$TEMP_DIR/agent-update.tar.gz
+CONFIG=$INSTALL_DIR/appsettings.json
+CONFIG_BACKUP=$TEMP_DIR/appsettings.backup.json
+
+# Backup config
+[ -f ""$CONFIG"" ] && cp ""$CONFIG"" ""$CONFIG_BACKUP""
+
+# Stop service
+systemctl stop systemwatch-agent 2>/dev/null || true
+sleep 3
+
+# Extract and copy
+mkdir -p $TEMP_DIR/agent-files
+tar -xzf ""$ARCHIVE"" -C $TEMP_DIR/agent-files
+cp -rf $TEMP_DIR/agent-files/* ""$INSTALL_DIR/""
+
+# Restore config with correct ServerUrl
+if [ -f ""$CONFIG_BACKUP"" ]; then
+    cp ""$CONFIG_BACKUP"" ""$CONFIG""
+    if command -v python3 &>/dev/null; then
+        python3 -I -c ""
+import json, sys
+with open(sys.argv[1]) as f: cfg = json.load(f)
+cfg['ServerUrl'] = sys.argv[2]
+with open(sys.argv[1], 'w') as f: json.dump(cfg, f, indent=2)
+"" ""$CONFIG"" ""$SERVER_URL""
+    else
+        sed -i 's|""ServerUrl"":.*|""ServerUrl"": ""'""$SERVER_URL""'"",|' ""$CONFIG""
+    fi
+fi
+
+# Start service
+systemctl start systemwatch-agent
+rm -rf ""$TEMP_DIR""
+UPDATEEOF
+
+chmod +x $TEMP_DIR/do-update.sh
+nohup $TEMP_DIR/do-update.sh ""$INSTALL_DIR"" ""$TEMP_DIR"" ""{serverUrl}"" > /dev/null 2>&1 &
+
+echo ""Agent update scheduled. Service will restart in ~10 seconds. Install dir: $INSTALL_DIR""
+";
     }
 
     private void CtxConfigureOtel_Click(object sender, RoutedEventArgs e)
@@ -1195,16 +1284,17 @@ Write-Output ""Agent update scheduled. Service will restart in ~20 seconds. Inst
             {
                 var name = asset.GetProperty("name").GetString() ?? "";
                 if (name.Contains("win-x64") && name.EndsWith(".zip"))
-                {
                     _latestAgentDownloadUrl = asset.GetProperty("browser_download_url").GetString();
-                    break;
-                }
+                else if (name.Contains("linux-x64") && name.EndsWith(".tar.gz"))
+                    _latestAgentDownloadUrlLinux = asset.GetProperty("browser_download_url").GetString();
             }
             AgentUpdateStatus.Text = _latestAgentDownloadUrl != null ? "Available" : "";
 
             var localIp = GetLocalIp();
-            var updateUrl = $"http://{localIp}:5000/agent-update/SystemWatchAgent-win-x64.zip";
+            var updateUrl = $"http://{localIp}:5001/agent-update/SystemWatchAgent-win-x64.zip";
             _db.SetLatestAgentUpdate(tag.TrimStart('v'), updateUrl);
+            var linuxUrl = $"http://{localIp}:5001/agent-update/SystemWatchAgent-linux-x64.tar.gz";
+            _db.SetLatestAgentUpdateLinux(linuxUrl);
         }
         catch
         {
@@ -1237,41 +1327,52 @@ Write-Output ""Agent update scheduled. Service will restart in ~20 seconds. Inst
 
     private async Task DownloadAgentFromGitHub()
     {
-        var fileName = "SystemWatchAgent-win-x64.zip";
-        var destPath = System.IO.Path.Combine(_updateDir, fileName);
+        var downloads = new List<(string url, string fileName)>();
+        if (!string.IsNullOrEmpty(_latestAgentDownloadUrl))
+            downloads.Add((_latestAgentDownloadUrl!, "SystemWatchAgent-win-x64.zip"));
+        if (!string.IsNullOrEmpty(_latestAgentDownloadUrlLinux))
+            downloads.Add((_latestAgentDownloadUrlLinux!, "SystemWatchAgent-linux-x64.tar.gz"));
 
-        StatusText.Text = "Downloading latest agent release...";
-        AgentUpdateStatus.Text = "Downloading...";
+        if (downloads.Count == 0) throw new Exception("No download URLs available");
 
-        using var response = await _http.GetAsync(_latestAgentDownloadUrl!, HttpCompletionOption.ResponseHeadersRead);
-        response.EnsureSuccessStatusCode();
-
-        var totalBytes = response.Content.Headers.ContentLength ?? 0;
-        await using var contentStream = await response.Content.ReadAsStreamAsync();
-        await using var fileStream = new System.IO.FileStream(destPath, System.IO.FileMode.Create);
-
-        var buffer = new byte[81920];
-        long downloaded = 0;
-        int bytesRead;
-        while ((bytesRead = await contentStream.ReadAsync(buffer)) > 0)
+        foreach (var (url, fileName) in downloads)
         {
-            await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead));
-            downloaded += bytesRead;
-            if (totalBytes > 0)
+            var destPath = System.IO.Path.Combine(_updateDir, fileName);
+
+            StatusText.Text = $"Downloading {fileName}...";
+            AgentUpdateStatus.Text = "Downloading...";
+
+            using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+            response.EnsureSuccessStatusCode();
+
+            var totalBytes = response.Content.Headers.ContentLength ?? 0;
+            await using var contentStream = await response.Content.ReadAsStreamAsync();
+            await using var fileStream = new System.IO.FileStream(destPath, System.IO.FileMode.Create);
+
+            var buffer = new byte[81920];
+            long downloaded = 0;
+            int bytesRead;
+            while ((bytesRead = await contentStream.ReadAsync(buffer)) > 0)
             {
-                var pct = (int)(downloaded * 100 / totalBytes);
-                var mb = downloaded / 1024.0 / 1024.0;
-                var totalMb = totalBytes / 1024.0 / 1024.0;
-                StatusText.Text = $"Downloading agent... {mb:F1} / {totalMb:F1} MB ({pct}%)";
+                await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead));
+                downloaded += bytesRead;
+                if (totalBytes > 0)
+                {
+                    var pct = (int)(downloaded * 100 / totalBytes);
+                    var mb = downloaded / 1024.0 / 1024.0;
+                    var totalMb = totalBytes / 1024.0 / 1024.0;
+                    StatusText.Text = $"Downloading {fileName}... {mb:F1} / {totalMb:F1} MB ({pct}%)";
+                }
+                else
+                {
+                    StatusText.Text = $"Downloading {fileName}... {downloaded / 1024.0 / 1024.0:F1} MB";
+                }
             }
-            else
-            {
-                StatusText.Text = $"Downloading agent... {downloaded / 1024.0 / 1024.0:F1} MB";
-            }
+            StatusText.Text = $"Downloaded: {fileName} ({downloaded / 1024 / 1024} MB)";
         }
 
-        StatusText.Text = $"Agent downloaded: {fileName} ({downloaded / 1024 / 1024} MB)";
         AgentUpdateStatus.Text = "Ready to deploy";
+        StatusText.Text = $"Agent packages downloaded ({downloads.Count} platform(s))";
     }
 
     // ── Helpers ──
