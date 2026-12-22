@@ -17,6 +17,7 @@ public partial class MainWindow : Window
 {
     private readonly SystemWatchDb _db;
     private readonly DispatcherTimer _refreshTimer;
+    private int _releaseCheckCounter;
     private readonly HttpClient _http;
     private List<MachineInfo> _machines = new();
     private List<PatchSummaryItem> _allPatchSummary = new();
@@ -40,11 +41,21 @@ public partial class MainWindow : Window
             "SystemWatch", "updates");
         System.IO.Directory.CreateDirectory(_updateDir);
 
-        _http = new HttpClient();
+        _http = new HttpClient(new HttpClientHandler { UseDefaultCredentials = true });
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("SystemWatch/1.0");
+        _http.DefaultRequestHeaders.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true };
 
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
-        _refreshTimer.Tick += (_, _) => RefreshMachines();
+        _refreshTimer.Tick += async (_, _) =>
+        {
+            RefreshMachines();
+            _releaseCheckCounter++;
+            if (_releaseCheckCounter >= 20) // Check GitHub every ~5 min
+            {
+                _releaseCheckCounter = 0;
+                await CheckLatestAgentRelease();
+            }
+        };
 
         Loaded += MainWindow_Loaded;
     }
@@ -67,11 +78,7 @@ public partial class MainWindow : Window
             {
                 options.ListenAnyIP(5000, lo =>
                 {
-                    lo.Protocols = Microsoft.AspNetCore.Server.Kestrel.Core.HttpProtocols.Http2;
-                });
-                options.ListenAnyIP(5001, lo =>
-                {
-                    lo.Protocols = Microsoft.AspNetCore.Server.Kestrel.Core.HttpProtocols.Http1;
+                    lo.Protocols = Microsoft.AspNetCore.Server.Kestrel.Core.HttpProtocols.Http1AndHttp2;
                 });
             });
             builder.Services.AddGrpc();
@@ -824,7 +831,8 @@ public partial class MainWindow : Window
             {
                 var localIp = GetLocalIp();
                 var zipName = "SystemWatchAgent-win-x64.zip";
-                var downloadUrl = $"http://{localIp}:5001/agent-update/{zipName}";
+                var downloadUrl = $"http://{localIp}:5000/agent-update/{zipName}";
+                var serverUrl = $"http://{localIp}:5000";
 
                 foreach (var machine in selected)
                 {
@@ -832,7 +840,7 @@ public partial class MainWindow : Window
                     {
                         AgentId = machine.AgentId,
                         CommandType = "update_agent",
-                        Payload = JsonSerializer.Serialize(new { download_url = downloadUrl })
+                        Payload = JsonSerializer.Serialize(new { download_url = downloadUrl, server_url = serverUrl })
                     });
                 }
                 StatusText.Text = $"Agent deploy queued for {selected.Count} machine(s)";

@@ -345,6 +345,7 @@ Write-Output ""OTel Collector updated""";
     {
         var options = JsonSerializer.Deserialize<JsonElement>(payload);
         var downloadUrl = options.TryGetProperty("download_url", out var u) ? u.GetString() ?? "" : "";
+        var serverUrl = options.TryGetProperty("server_url", out var su) ? su.GetString() ?? "" : "";
 
         if (string.IsNullOrEmpty(downloadUrl))
             return (false, "", "download_url required");
@@ -357,7 +358,8 @@ Write-Output ""OTel Collector updated""";
         {
             var updateZip = Path.Combine(tempDir, "agent-update.zip");
             var extractDir = Path.Combine(tempDir, "agent-files");
-            var batchScript = Path.Combine(tempDir, "do-update.cmd");
+            var scriptPath = Path.Combine(tempDir, "do-update.ps1");
+            var logPath = Path.Combine(tempDir, "update-log.txt");
 
             Directory.CreateDirectory(tempDir);
 
@@ -365,44 +367,86 @@ Write-Output ""OTel Collector updated""";
             if (!dlResult.success && !File.Exists(updateZip))
                 return (false, "", $"Download failed: {dlResult.error}");
 
-            var configFile = Path.Combine(currentDir, "appsettings.json");
-            var configBackup = Path.Combine(tempDir, "appsettings.backup.json");
+            var configFile = Path.Combine(currentDir, "appsettings.json").Replace("\\", "\\\\");
+            var configBackup = Path.Combine(tempDir, "appsettings.backup.json").Replace("\\", "\\\\");
 
-            var batch = $@"@echo off
-timeout /t 5 /nobreak >nul
-if exist ""{extractDir}"" rmdir /s /q ""{extractDir}""
-REM Backup current config before update
-if exist ""{configFile}"" copy /y ""{configFile}"" ""{configBackup}"" >nul 2>&1
-powershell -NoProfile -Command ""Expand-Archive -Path '{updateZip}' -DestinationPath '{extractDir}' -Force""
-sc stop ""SystemWatch Agent"" >nul 2>&1
-timeout /t 5 /nobreak >nul
-xcopy /s /y /q ""{extractDir}\*"" ""{currentDir}\""
-REM Restore config so ServerUrl is preserved
-if exist ""{configBackup}"" copy /y ""{configBackup}"" ""{configFile}"" >nul 2>&1
-sc start ""SystemWatch Agent"" >nul 2>&1
-del ""{updateZip}"" >nul 2>&1
-del ""{configBackup}"" >nul 2>&1
-rmdir /s /q ""{extractDir}"" >nul 2>&1
-del ""%~f0"" >nul 2>&1
+            var serverUrlLine = !string.IsNullOrEmpty(serverUrl)
+                ? $@"
+# Write correct ServerUrl into config
+$config = Get-Content '{configBackup}' -Raw | ConvertFrom-Json
+$config.ServerUrl = '{serverUrl}'
+$config | ConvertTo-Json -Depth 10 | Set-Content '{configBackup}' -Encoding UTF8
+"
+                : "";
+
+            var script = $@"
+Start-Sleep -Seconds 5
+$logFile = '{logPath.Replace("\\", "\\\\")}'
+function Log($msg) {{ Add-Content $logFile ""$(Get-Date -Format 'HH:mm:ss') $msg"" }}
+try {{
+    Log 'Starting agent update...'
+    # Backup current config
+    if (Test-Path '{configFile}') {{
+        Copy-Item '{configFile}' '{configBackup}' -Force
+        Log 'Config backed up'
+    }}
+    {serverUrlLine}
+    # Stop service
+    Log 'Stopping service...'
+    Stop-Service 'SystemWatch Agent' -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 5
+    # Extract and copy
+    if (Test-Path '{extractDir.Replace("\\", "\\\\")}') {{ Remove-Item '{extractDir.Replace("\\", "\\\\")}' -Recurse -Force }}
+    Expand-Archive -Path '{updateZip.Replace("\\", "\\\\")}' -DestinationPath '{extractDir.Replace("\\", "\\\\")}' -Force
+    Copy-Item '{extractDir.Replace("\\", "\\\\")}\\*' '{currentDir.Replace("\\", "\\\\")}\\' -Recurse -Force
+    Log 'Files copied'
+    # Restore config
+    if (Test-Path '{configBackup}') {{
+        Copy-Item '{configBackup}' '{configFile}' -Force
+        Log 'Config restored'
+    }}
+    # Start service
+    Start-Service 'SystemWatch Agent'
+    Log 'Service started. Update complete.'
+}} catch {{
+    Log ""ERROR: $($_.Exception.Message)""
+}}
 ";
-            File.WriteAllText(batchScript, batch);
+            File.WriteAllText(scriptPath, script);
 
-            RunShell("cmd", $"/c start /b \"\" \"{batchScript}\"");
+            var taskName = "SystemWatchAgentUpdate";
+            var startTime = DateTime.Now.AddMinutes(1).ToString("HH:mm");
+            var createTask = RunShell("schtasks", $"/Create /TN \"{taskName}\" /TR \"powershell -NoProfile -ExecutionPolicy Bypass -File \\\"{scriptPath}\\\"\" /SC ONCE /ST {startTime} /RU SYSTEM /F");
 
-            return (true, "Agent update downloaded. Service will restart in ~10 seconds.", "");
+            if (createTask.success)
+            {
+                RunShell("schtasks", $"/Run /TN \"{taskName}\"");
+                return (true, $"Agent update downloaded ({new FileInfo(updateZip).Length / 1024 / 1024} MB). Scheduled task will restart service in ~10 seconds.", "");
+            }
+
+            // Fallback: start detached process
+            var psi = new ProcessStartInfo
+            {
+                FileName = "powershell",
+                Arguments = $"-NoProfile -ExecutionPolicy Bypass -File \"{scriptPath}\"",
+                UseShellExecute = true,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            Process.Start(psi);
+            return (true, $"Agent update downloaded ({new FileInfo(updateZip).Length / 1024 / 1024} MB). Service will restart in ~10 seconds.", "");
         }
 
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
         {
             var script = $@"#!/bin/bash
+sleep 5
 wget -O /tmp/agent-update.tar.gz '{downloadUrl}'
-sleep 2
-# Backup config before update
 cp '{currentDir}/appsettings.json' /tmp/appsettings.backup.json 2>/dev/null
 systemctl stop systemwatch-agent
 tar -xzf /tmp/agent-update.tar.gz -C '{currentDir}'
-# Restore config so ServerUrl is preserved
 cp /tmp/appsettings.backup.json '{currentDir}/appsettings.json' 2>/dev/null
+{(string.IsNullOrEmpty(serverUrl) ? "" : $"sed -i 's|\"ServerUrl\":.*|\"ServerUrl\": \"{serverUrl}\",|' '{currentDir}/appsettings.json'")}
 systemctl start systemwatch-agent
 rm -f /tmp/agent-update.tar.gz /tmp/appsettings.backup.json
 ";
