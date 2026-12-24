@@ -410,6 +410,14 @@ try {{
     Log 'Service started. Update complete.'
 }} catch {{
     Log ""ERROR: $($_.Exception.Message)""
+}} finally {{
+    # Always ensure service is running
+    $svc = Get-Service 'SystemWatch Agent' -ErrorAction SilentlyContinue
+    if ($svc -and $svc.Status -ne 'Running') {{
+        Log 'Service not running after update, forcing start...'
+        Start-Service 'SystemWatch Agent' -ErrorAction SilentlyContinue
+        Log 'Service force-started'
+    }}
 }}
 ";
             File.WriteAllText(scriptPath, script);

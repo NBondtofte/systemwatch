@@ -1,12 +1,12 @@
 [Setup]
 AppName=SystemWatch Agent
-AppVersion=1.0.5
+AppVersion=1.0.6
 AppPublisher=SystemWatch
 DefaultDirName={autopf}\SystemWatch Agent
 DefaultGroupName=SystemWatch Agent
 UninstallDisplayIcon={app}\SystemWatch.Agent.exe
 OutputDir=..\publish\installer
-OutputBaseFilename=SystemWatchAgent-Setup-1.0.5
+OutputBaseFilename=SystemWatchAgent-Setup-1.0.6
 Compression=lzma2
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible
@@ -30,8 +30,8 @@ function GetExistingServerUrl(): String;
 var
   ConfigFile: String;
   Lines: TArrayOfString;
-  I: Integer;
-  Line, Url: String;
+  I, P1, P2: Integer;
+  Line: String;
 begin
   Result := '';
   ConfigFile := ExpandConstant('{autopf}\SystemWatch Agent\appsettings.json');
@@ -45,13 +45,16 @@ begin
         if Pos('"ServerUrl"', Line) > 0 then
         begin
           // Extract URL from: "ServerUrl": "http://1.2.3.4:5000"
-          Url := Line;
-          StringChangeEx(Url, '"ServerUrl"', '', True);
-          StringChangeEx(Url, ':', '', False);  // remove first colon
-          StringChangeEx(Url, '"', '', True);
-          StringChangeEx(Url, ',', '', True);
-          Url := Trim(Url);
-          Result := Url;
+          // Find the value between the second and third double-quotes after ServerUrl
+          P1 := Pos('http', Line);
+          if P1 > 0 then
+          begin
+            P2 := Length(Line);
+            // Trim trailing comma, quotes, whitespace
+            while (P2 > P1) and ((Line[P2] = '"') or (Line[P2] = ',') or (Line[P2] = ' ')) do
+              P2 := P2 - 1;
+            Result := Copy(Line, P1, P2 - P1 + 1);
+          end;
           Break;
         end;
       end;
@@ -175,6 +178,10 @@ begin
       SW_HIDE, ewWaitUntilTerminated, ResultCode);
 
     Exec('sc.exe', 'start "SystemWatch Agent"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+
+    // Set recovery options: restart on crash after 10s, 30s, 60s
+    Exec('sc.exe', 'failure "SystemWatch Agent" reset= 86400 actions= restart/10000/restart/30000/restart/60000', '',
+      SW_HIDE, ewWaitUntilTerminated, ResultCode);
   end;
 end;
 

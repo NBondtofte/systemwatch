@@ -594,6 +594,11 @@
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="AGENT VERSION" Binding="{Binding AgentVersion}" Width="100">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#6b9fff"/><Setter Property="FontFamily" Value="Consolas"/></Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
                             <DataGridTextColumn Header="LAST CHECK-IN" Binding="{Binding LastCheckIn}" Width="120">
                                 <DataGridTextColumn.ElementStyle>
                                     <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#8b92a5"/></Style>

@@ -925,6 +925,8 @@ try {
     if (Test-Path `$configBackup) { Copy-Item `$configBackup `$configFile -Force }
     Start-Service 'SystemWatch Agent' -ErrorAction SilentlyContinue
 } finally {
+    `$svc = Get-Service 'SystemWatch Agent' -ErrorAction SilentlyContinue
+    if (`$svc -and `$svc.Status -ne 'Running') { Start-Service 'SystemWatch Agent' -ErrorAction SilentlyContinue }
     Remove-Item `$tempDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 ""@
