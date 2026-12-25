@@ -172,13 +172,15 @@ foreach ($Update in $Results.Updates) {
             FileName = command,
             Arguments = arguments,
             RedirectStandardOutput = true,
+            RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true
         };
         using var process = Process.Start(psi);
         if (process == null) return "";
         var output = process.StandardOutput.ReadToEnd();
-        process.WaitForExit();
+        process.StandardError.ReadToEnd();
+        if (!process.WaitForExit(60000)) { try { process.Kill(); } catch { } }
         return output;
     }
 }

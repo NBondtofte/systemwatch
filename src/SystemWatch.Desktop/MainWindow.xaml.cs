@@ -1495,38 +1495,68 @@ Write-Output 'winget installed successfully'
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
+        var darkBrush = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#1e2130"));
+
         var nameLabel = new TextBlock { Text = "Name:", Foreground = System.Windows.Media.Brushes.LightGray, Margin = new Thickness(0, 0, 10, 10), VerticalAlignment = VerticalAlignment.Center };
-        var nameBox = new TextBox { Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#1e2130")), Foreground = System.Windows.Media.Brushes.White, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 10) };
+        var nameBox = new TextBox { Background = darkBrush, Foreground = System.Windows.Media.Brushes.White, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 10) };
         Grid.SetRow(nameLabel, 0); Grid.SetColumn(nameLabel, 0);
         Grid.SetRow(nameBox, 0); Grid.SetColumn(nameBox, 1);
 
         var userLabel = new TextBlock { Text = "Username:", Foreground = System.Windows.Media.Brushes.LightGray, Margin = new Thickness(0, 0, 10, 10), VerticalAlignment = VerticalAlignment.Center };
-        var userBox = new TextBox { Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#1e2130")), Foreground = System.Windows.Media.Brushes.White, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 10) };
+        var userBox = new TextBox { Background = darkBrush, Foreground = System.Windows.Media.Brushes.White, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 10) };
         Grid.SetRow(userLabel, 1); Grid.SetColumn(userLabel, 0);
         Grid.SetRow(userBox, 1); Grid.SetColumn(userBox, 1);
 
         var passLabel = new TextBlock { Text = "Password:", Foreground = System.Windows.Media.Brushes.LightGray, Margin = new Thickness(0, 0, 10, 10), VerticalAlignment = VerticalAlignment.Center };
-        var passBox = new System.Windows.Controls.PasswordBox { Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#1e2130")), Foreground = System.Windows.Media.Brushes.White, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 10) };
+        var passBox = new System.Windows.Controls.PasswordBox { Background = darkBrush, Foreground = System.Windows.Media.Brushes.White, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 10) };
         Grid.SetRow(passLabel, 2); Grid.SetColumn(passLabel, 0);
         Grid.SetRow(passBox, 2); Grid.SetColumn(passBox, 1);
+
+        var keyLabel = new TextBlock { Text = "SSH Key:", Foreground = System.Windows.Media.Brushes.LightGray, Margin = new Thickness(0, 0, 10, 10), VerticalAlignment = VerticalAlignment.Center };
+        var keyPanel = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var keyBrowseBtn = new Button { Content = "Browse...", Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#374151")), Foreground = System.Windows.Media.Brushes.White, Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(6, 0, 0, 0), Cursor = System.Windows.Input.Cursors.Hand, BorderThickness = new Thickness(0) };
+        DockPanel.SetDock(keyBrowseBtn, System.Windows.Controls.Dock.Right);
+        var keyBox = new TextBox { Background = darkBrush, Foreground = System.Windows.Media.Brushes.White, Padding = new Thickness(6, 4, 6, 4) };
+        keyPanel.Children.Add(keyBrowseBtn);
+        keyPanel.Children.Add(keyBox);
+        Grid.SetRow(keyLabel, 3); Grid.SetColumn(keyLabel, 0);
+        Grid.SetRow(keyPanel, 3); Grid.SetColumn(keyPanel, 1);
+
+        keyBrowseBtn.Click += (_, _) =>
+        {
+            var ofd = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Select SSH Private Key",
+                Filter = "All files (*.*)|*.*|PEM files (*.pem)|*.pem",
+                InitialDirectory = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ssh")
+            };
+            if (ofd.ShowDialog() == true) keyBox.Text = ofd.FileName;
+        };
+
+        var orLabel = new TextBlock { Text = "(password OR SSH key — leave one empty)", Foreground = System.Windows.Media.Brushes.Gray, FontSize = 11, Margin = new Thickness(0, -6, 0, 10), FontStyle = FontStyles.Italic };
+        Grid.SetRow(orLabel, 4); Grid.SetColumn(orLabel, 1);
 
         var typeLabel = new TextBlock { Text = "Type:", Foreground = System.Windows.Media.Brushes.LightGray, Margin = new Thickness(0, 0, 10, 10), VerticalAlignment = VerticalAlignment.Center };
         var typeCombo = new ComboBox { Margin = new Thickness(0, 0, 0, 10) };
         typeCombo.Items.Add("Windows");
         typeCombo.Items.Add("Linux");
         typeCombo.SelectedIndex = 0;
-        Grid.SetRow(typeLabel, 3); Grid.SetColumn(typeLabel, 0);
-        Grid.SetRow(typeCombo, 3); Grid.SetColumn(typeCombo, 1);
+        Grid.SetRow(typeLabel, 5); Grid.SetColumn(typeLabel, 0);
+        Grid.SetRow(typeCombo, 5); Grid.SetColumn(typeCombo, 1);
 
         var saveBtn = new Button { Content = "Save", Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#1d4ed8")), Foreground = System.Windows.Media.Brushes.White, Padding = new Thickness(16, 6, 16, 6), Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Right, Cursor = System.Windows.Input.Cursors.Hand, BorderThickness = new Thickness(0) };
-        Grid.SetRow(saveBtn, 4); Grid.SetColumn(saveBtn, 1);
+        Grid.SetRow(saveBtn, 6); Grid.SetColumn(saveBtn, 1);
 
         grid.Children.Add(nameLabel); grid.Children.Add(nameBox);
         grid.Children.Add(userLabel); grid.Children.Add(userBox);
         grid.Children.Add(passLabel); grid.Children.Add(passBox);
+        grid.Children.Add(keyLabel); grid.Children.Add(keyPanel);
+        grid.Children.Add(orLabel);
         grid.Children.Add(typeLabel); grid.Children.Add(typeCombo);
         grid.Children.Add(saveBtn);
         dlg.Content = grid;
@@ -1535,7 +1565,11 @@ Write-Output 'winget installed successfully'
         {
             if (string.IsNullOrWhiteSpace(nameBox.Text) || string.IsNullOrWhiteSpace(userBox.Text))
             { MessageBox.Show("Name and username are required.", "Error", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
-            _db.AddCredential(new StoredCredential { Name = nameBox.Text.Trim(), Username = userBox.Text.Trim(), Password = passBox.Password, Type = typeCombo.SelectedItem?.ToString() ?? "Windows" });
+            if (string.IsNullOrEmpty(passBox.Password) && string.IsNullOrWhiteSpace(keyBox.Text))
+            { MessageBox.Show("Enter either a password or an SSH key path.", "Error", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+            if (!string.IsNullOrWhiteSpace(keyBox.Text) && !System.IO.File.Exists(keyBox.Text))
+            { MessageBox.Show($"SSH key file not found:\n{keyBox.Text}", "Error", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+            _db.AddCredential(new StoredCredential { Name = nameBox.Text.Trim(), Username = userBox.Text.Trim(), Password = passBox.Password, SshKeyPath = keyBox.Text.Trim(), Type = typeCombo.SelectedItem?.ToString() ?? "Windows" });
             dlg.DialogResult = true;
         };
         if (dlg.ShowDialog() == true) LoadCredentials();
@@ -2167,28 +2201,70 @@ try {{
             }
             else
             {
-                Report("Step 1/4: Copying agent package via SCP...");
+                Report("Step 1/5: Checking SSH connectivity and ports...");
+                var sshUser = cred.Username;
+                var sshKeyArg = !string.IsNullOrEmpty(cred.SshKeyPath) ? $"-i \"{cred.SshKeyPath}\" " : "";
+                var sshArgs = $"-o StrictHostKeyChecking=no -o ConnectTimeout=10 {sshKeyArg}{sshUser}@{ip}";
+
+                var sshCheck = await Task.Run(() =>
+                {
+                    var connCheck = RunLocalShell("ssh", $"{sshArgs} \"id -u && (echo PORT5000_CHECK && timeout 3 bash -c '</dev/tcp/{localIp}/5000' 2>/dev/null && echo PORT5000:OK || echo PORT5000:BLOCKED) && (echo PORT5001_CHECK && timeout 3 bash -c '</dev/tcp/{localIp}/5001' 2>/dev/null && echo PORT5001:OK || echo PORT5001:BLOCKED)\"");
+                    return connCheck;
+                });
+
+                if (!sshCheck.success)
+                {
+                    MessageBox.Show($"Cannot connect to {ip} via SSH:\n\n{sshCheck.error}", "SSH Connection Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+                    return;
+                }
+
+                var linuxBlockedPorts = new List<string>();
+                if (sshCheck.output.Contains("PORT5000:BLOCKED")) linuxBlockedPorts.Add("5000 (gRPC — agent communication)");
+                if (sshCheck.output.Contains("PORT5001:BLOCKED")) linuxBlockedPorts.Add("5001 (file transfer — agent updates)");
+
+                if (linuxBlockedPorts.Count > 0)
+                {
+                    var portList = string.Join("\n• ", linuxBlockedPorts);
+                    var portResult = MessageBox.Show(
+                        $"Connectivity check from {ip} to manager ({localIp}):\n\nBlocked ports:\n• {portList}\n\nThe agent needs these ports to communicate with the manager.\n\nContinue with installation anyway?",
+                        "Ports Blocked", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                    if (portResult != MessageBoxResult.Yes) return;
+                }
+                else
+                {
+                    Report("Ports OK.");
+                }
+
+                var isRoot = sshCheck.output.TrimStart().StartsWith("0");
+                var sudo = isRoot ? "" : "sudo ";
+
+                Report("Step 2/5: Copying agent package via SCP...");
                 var deployResult = await Task.Run(() =>
                 {
-                    var sshArgs = $"-o StrictHostKeyChecking=no {cred.Username}@{ip}";
-                    var scpResult = RunLocalShell("scp", $"-o StrictHostKeyChecking=no \"{tarPath}\" {cred.Username}@{ip}:/tmp/SystemWatchAgent.tar.gz");
+                    var configTmp = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "sw-agent-config.json");
+                    var serviceTmp = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "systemwatch-agent.service");
+                    System.IO.File.WriteAllText(configTmp, "{\n  \"Logging\": {\n    \"LogLevel\": {\n      \"Default\": \"Information\"\n    }\n  },\n  \"ServerUrl\": \"" + serverUrl + "\",\n  \"ReportIntervalMinutes\": \"30\",\n  \"HeartbeatIntervalSeconds\": \"60\"\n}");
+                    System.IO.File.WriteAllText(serviceTmp, "[Unit]\nDescription=SystemWatch Agent\nAfter=network.target\n[Service]\nExecStart=/opt/systemwatch-agent/SystemWatch.Agent\nRestart=on-failure\nRestartSec=10\n[Install]\nWantedBy=multi-user.target\n");
+
+                    var scpResult = RunLocalShell("scp", $"-o StrictHostKeyChecking=no {sshKeyArg}\"{tarPath}\" \"{configTmp}\" \"{serviceTmp}\" {sshUser}@{ip}:/tmp/");
                     if (!scpResult.success) return (false, "", $"SCP failed: {scpResult.error}");
 
-                    Report("Step 2/4: Extracting and configuring agent...");
-                    var installScript = $"sudo mkdir -p /opt/systemwatch-agent && sudo tar xzf /tmp/SystemWatchAgent.tar.gz -C /opt/systemwatch-agent && sudo bash -c 'cat > /opt/systemwatch-agent/appsettings.json << SWEOF\n{{\"Logging\":{{\"LogLevel\":{{\"Default\":\"Information\"}}}},\"ServerUrl\":\"{serverUrl}\",\"ReportIntervalMinutes\":\"30\",\"HeartbeatIntervalSeconds\":\"60\"}}\nSWEOF' && sudo bash -c 'cat > /etc/systemd/system/systemwatch-agent.service << SWEOF\n[Unit]\nDescription=SystemWatch Agent\nAfter=network.target\n[Service]\nExecStart=/opt/systemwatch-agent/SystemWatch.Agent\nRestart=on-failure\nRestartSec=10\n[Install]\nWantedBy=multi-user.target\nSWEOF' && sudo systemctl daemon-reload && sudo systemctl enable systemwatch-agent && sudo systemctl restart systemwatch-agent && rm /tmp/SystemWatchAgent.tar.gz && echo 'Agent deployed and started successfully'";
-                    Report("Step 3/4: Installing and starting service...");
+                    Report("Step 3/5: Extracting and configuring agent...");
+                    var installScript = $"{sudo}mkdir -p /opt/systemwatch-agent && {sudo}tar xzf /tmp/SystemWatchAgent.tar.gz -C /opt/systemwatch-agent && {sudo}chmod +x /opt/systemwatch-agent/SystemWatch.Agent && {sudo}cp /tmp/sw-agent-config.json /opt/systemwatch-agent/appsettings.json && {sudo}cp /tmp/systemwatch-agent.service /etc/systemd/system/systemwatch-agent.service && {sudo}systemctl daemon-reload && {sudo}systemctl enable systemwatch-agent && {sudo}systemctl restart systemwatch-agent && rm -f /tmp/SystemWatchAgent.tar.gz /tmp/sw-agent-config.json /tmp/systemwatch-agent.service && echo DEPLOY_OK";
+                    Report("Step 4/5: Installing and starting service...");
                     var sshResult = RunLocalShell("ssh", $"{sshArgs} \"{installScript}\"");
-                    return (sshResult.success, sshResult.output, sshResult.error);
+                    try { System.IO.File.Delete(configTmp); System.IO.File.Delete(serviceTmp); } catch { }
+                    return (sshResult.success && sshResult.output.Contains("DEPLOY_OK"), sshResult.output, sshResult.error);
                 });
 
                 if (deployResult.Item1)
                 {
-                    Report("Waiting for agent to connect...");
+                    Report("Step 5/5: Waiting for agent to connect...");
                     bool connected = false;
                     for (int i = 0; i < 12; i++)
                     {
                         await Task.Delay(5000);
-                        Report($"Waiting for agent to connect... ({(i + 1) * 5}s)");
+                        Report($"Step 5/5: Waiting for agent to connect... ({(i + 1) * 5}s)");
                         var machines = _db.GetAllMachines();
                         if (machines.Any(m => m.IpAddress == ip || m.Hostname.Equals(ip, StringComparison.OrdinalIgnoreCase)))
                         {
@@ -2204,7 +2280,7 @@ try {{
                     else
                     {
                         await Dispatcher.InvokeAsync(RefreshMachines);
-                        MessageBox.Show($"Agent installed and started on {ip}, but it hasn't connected yet.\n\nService is running. Possible causes:\n• Firewall blocking port 5000/5001 from {ip} to {localIp}\n• Network routing between subnets", "Warning", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        MessageBox.Show($"Agent installed and started on {ip}, but it hasn't connected yet.\n\nService is running — it may take up to 60 seconds for the first heartbeat.", "Info", MessageBoxButton.OK, MessageBoxImage.Information);
                     }
                 }
                 else

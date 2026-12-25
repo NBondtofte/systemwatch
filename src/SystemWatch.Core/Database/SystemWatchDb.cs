@@ -122,6 +122,14 @@ public class SystemWatchDb
         }
         catch { }
 
+        try
+        {
+            var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE Credentials ADD COLUMN SshKeyPath TEXT NOT NULL DEFAULT ''";
+            alter.ExecuteNonQuery();
+        }
+        catch { }
+
         var createSettings = conn.CreateCommand();
         createSettings.CommandText = """
             CREATE TABLE IF NOT EXISTS Settings (
@@ -137,7 +145,8 @@ public class SystemWatchDb
                 Id INTEGER PRIMARY KEY AUTOINCREMENT,
                 Name TEXT NOT NULL,
                 Username TEXT NOT NULL,
-                Password TEXT NOT NULL,
+                Password TEXT NOT NULL DEFAULT '',
+                SshKeyPath TEXT NOT NULL DEFAULT '',
                 Type TEXT NOT NULL DEFAULT 'Windows'
             );
             """;
@@ -149,10 +158,11 @@ public class SystemWatchDb
         using var conn = new SqliteConnection(_connectionString);
         conn.Open();
         var cmd = conn.CreateCommand();
-        cmd.CommandText = "INSERT INTO Credentials (Name, Username, Password, Type) VALUES ($name, $user, $pass, $type)";
+        cmd.CommandText = "INSERT INTO Credentials (Name, Username, Password, SshKeyPath, Type) VALUES ($name, $user, $pass, $key, $type)";
         cmd.Parameters.AddWithValue("$name", cred.Name);
         cmd.Parameters.AddWithValue("$user", cred.Username);
         cmd.Parameters.AddWithValue("$pass", cred.Password);
+        cmd.Parameters.AddWithValue("$key", cred.SshKeyPath);
         cmd.Parameters.AddWithValue("$type", cred.Type);
         cmd.ExecuteNonQuery();
     }
@@ -194,7 +204,7 @@ public class SystemWatchDb
         using var conn = new SqliteConnection(_connectionString);
         conn.Open();
         var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT Id, Name, Username, Password, Type FROM Credentials ORDER BY Name";
+        cmd.CommandText = "SELECT Id, Name, Username, Password, Type, SshKeyPath FROM Credentials ORDER BY Name";
         var result = new List<StoredCredential>();
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
@@ -205,7 +215,8 @@ public class SystemWatchDb
                 Name = reader.GetString(1),
                 Username = reader.GetString(2),
                 Password = reader.GetString(3),
-                Type = reader.GetString(4)
+                Type = reader.GetString(4),
+                SshKeyPath = reader.FieldCount > 5 && !reader.IsDBNull(5) ? reader.GetString(5) : ""
             });
         }
         return result;

@@ -1067,12 +1067,17 @@
                                                 <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#e2e8f0"/><Setter Property="Padding" Value="10,0"/><Setter Property="FontFamily" Value="Consolas"/></Style>
                                             </DataGridTextColumn.ElementStyle>
                                         </DataGridTextColumn>
-                                        <DataGridTextColumn Header="TYPE" Binding="{Binding TypeDisplay}" Width="120" IsReadOnly="True">
+                                        <DataGridTextColumn Header="TYPE" Binding="{Binding TypeDisplay}" Width="80" IsReadOnly="True">
                                             <DataGridTextColumn.ElementStyle>
                                                 <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#8b92a5"/><Setter Property="Padding" Value="10,0"/></Style>
                                             </DataGridTextColumn.ElementStyle>
                                         </DataGridTextColumn>
-                                        <DataGridTextColumn Header="PASSWORD" Width="*" IsReadOnly="True">
+                                        <DataGridTextColumn Header="AUTH" Binding="{Binding AuthMethod}" Width="100" IsReadOnly="True">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#60a5fa"/><Setter Property="Padding" Value="10,0"/></Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn Header="PASSWORD / KEY" Width="*" IsReadOnly="True">
                                             <DataGridTextColumn.ElementStyle>
                                                 <Style TargetType="TextBlock"><Setter Property="Text" Value="••••••••"/><Setter Property="Foreground" Value="#5a6178"/><Setter Property="Padding" Value="10,0"/></Style>
                                             </DataGridTextColumn.ElementStyle>

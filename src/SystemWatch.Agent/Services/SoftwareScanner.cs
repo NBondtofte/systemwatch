@@ -92,7 +92,7 @@ public static class SoftwareScanner
         // Try dpkg (Debian/Ubuntu)
         try
         {
-            var output = RunCommand("dpkg-query", "-W -f='${Package}\t${Version}\t${Maintainer}\t${Status}\n'");
+            var output = RunCommand("dpkg-query", "-W -f=${Package}\\t${Version}\\t${Maintainer}\\t${Status}\\n");
             foreach (var line in output.Split('\n'))
             {
                 var parts = line.Split('\t');
@@ -100,7 +100,7 @@ public static class SoftwareScanner
                 {
                     software.Add(new SoftwareInfo
                     {
-                        Name = parts[0].Trim('\''),
+                        Name = parts[0].Trim(),
                         Version = parts.Length > 1 ? parts[1] : "",
                         Publisher = parts.Length > 2 ? parts[2] : ""
                     });
@@ -142,13 +142,15 @@ public static class SoftwareScanner
             FileName = command,
             Arguments = arguments,
             RedirectStandardOutput = true,
+            RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true
         };
         using var process = Process.Start(psi);
         if (process == null) return "";
         var output = process.StandardOutput.ReadToEnd();
-        process.WaitForExit();
+        process.StandardError.ReadToEnd();
+        if (!process.WaitForExit(60000)) { try { process.Kill(); } catch { } }
         return output;
     }
 }

@@ -234,6 +234,8 @@ public class StoredCredential
     public string Name { get; set; } = string.Empty;
     public string Username { get; set; } = string.Empty;
     public string Password { get; set; } = string.Empty;
+    public string SshKeyPath { get; set; } = string.Empty;
+    public string AuthMethod => string.IsNullOrEmpty(SshKeyPath) ? "Password" : "SSH Key";
     public string Type { get; set; } = "Windows";
     public string TypeDisplay => Type == "Windows" ? "WinRM" : "SSH";
     public override string ToString() => $"{Name} ({Username})";
