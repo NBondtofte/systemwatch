@@ -206,7 +206,20 @@ public class Worker : BackgroundService
                     try
                     {
                         _logger.LogInformation("Executing long-running command {CommandId}: {Type}", cmd.CommandId, cmd.CommandType);
-                        var (success, output, error) = CommandExecutor.Execute(cmd.CommandType, cmd.Payload);
+                        Action<string> progressCallback = async (progress) =>
+                        {
+                            try
+                            {
+                                await _client!.ReportCommandProgressAsync(new CommandProgressReport
+                                {
+                                    AgentId = _agentId,
+                                    CommandId = cmd.CommandId,
+                                    Progress = progress
+                                }, cancellationToken: ct);
+                            }
+                            catch { }
+                        };
+                        var (success, output, error) = CommandExecutor.Execute(cmd.CommandType, cmd.Payload, progressCallback);
                         try { await ReportAll(ct); } catch { }
                         await _client!.ReportCommandResultAsync(new CommandResultReport
                         {

@@ -6,12 +6,12 @@ namespace SystemWatch.Agent.Services;
 
 public static class CommandExecutor
 {
-    public static (bool success, string output, string error) Execute(string commandType, string payload)
+    public static (bool success, string output, string error) Execute(string commandType, string payload, Action<string>? onProgress = null)
     {
         return commandType switch
         {
             "install_os_updates" => InstallOsUpdates(),
-            "install_selected_updates" => InstallSelectedUpdates(payload),
+            "install_selected_updates" => InstallSelectedUpdates(payload, onProgress),
             "install_otel_collector" => UpdateOtelCollector(payload),
             "update_otel_collector" => UpdateOtelCollector(payload),
             "update_otel_config" => UpdateOtelConfig(payload),
@@ -63,7 +63,7 @@ Write-Output ""Installed $($Results.Updates.Count) updates. Result: $($InstallRe
         return (false, "", "Unsupported OS");
     }
 
-    private static (bool, string, string) InstallSelectedUpdates(string payload)
+    private static (bool, string, string) InstallSelectedUpdates(string payload, Action<string>? onProgress = null)
     {
         var options = JsonSerializer.Deserialize<JsonElement>(payload);
         if (!options.TryGetProperty("update_ids", out var idsElement))
@@ -152,14 +152,24 @@ try {{
                 else
                 {
                     // Wait up to 60 minutes for cumulative updates
+                    string lastProgress = "";
                     for (int wait = 0; wait < 720; wait++)
                     {
                         System.Threading.Thread.Sleep(5000);
                         if (File.Exists(logPath) && new FileInfo(logPath).Length > 0)
                         {
                             var logContent = File.ReadAllText(logPath);
+                            if (logContent != lastProgress && onProgress != null)
+                            {
+                                lastProgress = logContent;
+                                onProgress(logContent.Trim());
+                            }
                             if (logContent.Contains("Result:") || logContent.Contains("ERROR:"))
                                 break;
+                        }
+                        else if (onProgress != null && wait % 6 == 0)
+                        {
+                            onProgress($"Waiting for install task to start... ({wait * 5}s)");
                         }
                     }
 

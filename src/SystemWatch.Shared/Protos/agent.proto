@@ -13,6 +13,7 @@ service AgentHub {
   rpc ReportThirdPartyUpdates (ThirdPartyUpdateReport) returns (ReportResponse);
   rpc GetPendingCommands (CommandRequest) returns (CommandResponse);
   rpc ReportCommandResult (CommandResultReport) returns (ReportResponse);
+  rpc ReportCommandProgress (CommandProgressReport) returns (ReportResponse);
 }
 
 message RegisterRequest {
@@ -114,4 +115,10 @@ message CommandResultReport {
   bool success = 3;
   string output = 4;
   string error = 5;
+}
+
+message CommandProgressReport {
+  string agent_id = 1;
+  string command_id = 2;
+  string progress = 3;
 }

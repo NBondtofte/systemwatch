@@ -169,6 +169,7 @@ public partial class MainWindow : Window
 
     private void RefreshMachines()
     {
+        var oldMachines = _machines;
         _machines = _db.GetAllMachines();
 
         foreach (var m in _machines)
@@ -177,6 +178,22 @@ public partial class MainWindow : Window
             m.AvailableUpdates = _db.GetOsUpdates(m.AgentId);
             m.ThirdPartyUpdates = _db.GetThirdPartyUpdates(m.AgentId);
             m.OtelCollector = _db.GetOtelCollector(m.AgentId);
+
+            // Preserve checkbox selections from previous refresh
+            var old = oldMachines.FirstOrDefault(o => o.AgentId == m.AgentId);
+            if (old != null)
+            {
+                foreach (var u in m.AvailableUpdates)
+                {
+                    var prev = old.AvailableUpdates.FirstOrDefault(p => p.Title == u.Title);
+                    if (prev != null) u.IsSelected = prev.IsSelected;
+                }
+                foreach (var u in m.ThirdPartyUpdates)
+                {
+                    var prev = old.ThirdPartyUpdates.FirstOrDefault(p => p.AppName == u.AppName);
+                    if (prev != null) u.IsSelected = prev.IsSelected;
+                }
+            }
         }
 
         var selectedId = _selectedMachine?.AgentId;
@@ -259,9 +276,18 @@ public partial class MainWindow : Window
                 patchMap[key].AffectedMachines += (patchMap[key].AffectedMachines.Length > 0 ? ", " : "") + m.Hostname;
             }
         }
+        var oldPatchSummary = _allPatchSummary;
         _allPatchSummary = patchMap.Values
             .OrderByDescending(p => p.Severity == "Critical").ThenByDescending(p => p.Severity == "Important")
             .ThenByDescending(p => p.UnpatchedCount).ToList();
+        if (oldPatchSummary != null)
+        {
+            foreach (var p in _allPatchSummary)
+            {
+                var prev = oldPatchSummary.FirstOrDefault(o => o.Title == p.Title);
+                if (prev != null) p.IsSelected = prev.IsSelected;
+            }
+        }
         DashPatchGrid.ItemsSource = _allPatchSummary;
         DashPatchCount.Text = $"Showing {_allPatchSummary.Count} patches across {total} devices";
 

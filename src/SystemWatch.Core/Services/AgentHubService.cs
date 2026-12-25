@@ -152,4 +152,12 @@ public class AgentHubService : AgentHub.AgentHubBase
 
         return Task.FromResult(new ReportResponse { Success = true, Message = "Command result recorded" });
     }
+
+    public override Task<ReportResponse> ReportCommandProgress(CommandProgressReport request, ServerCallContext context)
+    {
+        _db.UpdateCommandProgress(request.CommandId, request.Progress);
+        _db.UpdateLastSeen(request.AgentId);
+
+        return Task.FromResult(new ReportResponse { Success = true, Message = "Progress updated" });
+    }
 }

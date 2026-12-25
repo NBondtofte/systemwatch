@@ -1,12 +1,12 @@
 [Setup]
 AppName=SystemWatch Agent
-AppVersion=1.0.6
+AppVersion=1.0.7
 AppPublisher=SystemWatch
 DefaultDirName={autopf}\SystemWatch Agent
 DefaultGroupName=SystemWatch Agent
 UninstallDisplayIcon={app}\SystemWatch.Agent.exe
 OutputDir=..\publish\installer
-OutputBaseFilename=SystemWatchAgent-Setup-1.0.6
+OutputBaseFilename=SystemWatchAgent-Setup-1.0.7
 Compression=lzma2
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible
@@ -70,10 +70,14 @@ var
 begin
   Host := 'localhost';
   Port := '5000';
-  // Remove http://
   Rest := Url;
-  StringChangeEx(Rest, 'http://', '', True);
+  // Strip any protocol prefix (http://, https://, http//, etc.)
   StringChangeEx(Rest, 'https://', '', True);
+  StringChangeEx(Rest, 'http://', '', True);
+  StringChangeEx(Rest, 'http//', '', True);
+  // Strip any trailing slash
+  if (Length(Rest) > 0) and (Rest[Length(Rest)] = '/') then
+    Rest := Copy(Rest, 1, Length(Rest) - 1);
   // Find last colon for port
   LastColon := 0;
   for I := 1 to Length(Rest) do

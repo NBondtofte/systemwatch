@@ -499,6 +499,20 @@ public class SystemWatchDb
         }
     }
 
+    public void UpdateCommandProgress(string commandId, string progress)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE Commands SET Output = $output
+            WHERE CommandId = $cid AND Status = 'Running'
+            """;
+        cmd.Parameters.AddWithValue("$output", progress);
+        cmd.Parameters.AddWithValue("$cid", commandId);
+        cmd.ExecuteNonQuery();
+    }
+
     public void UpdateCommandResult(string commandId, bool success, string? output, string? error)
     {
         using var conn = new SqliteConnection(_connectionString);
