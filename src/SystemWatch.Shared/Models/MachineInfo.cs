@@ -16,6 +16,8 @@ public class MachineInfo
     public List<UpdateInfo> AvailableUpdates { get; set; } = new();
     public List<ThirdPartyUpdateInfo> ThirdPartyUpdates { get; set; } = new();
     public bool WingetAvailable { get; set; }
+    public int? CredentialId { get; set; }
+    public string CredentialName { get; set; } = string.Empty;
     public OtelCollectorInfo? OtelCollector { get; set; }
 
     public int InstalledCount => InstalledSoftware.Count;
@@ -163,6 +165,7 @@ public class PendingCommand
         }
     }
     public bool IsIndeterminate => ProgressPct < 0 && Status == CommandStatus.Running;
+    public bool HasProgress => ProgressPct >= 0 && Status == CommandStatus.Running;
     public string StatusIcon => Status switch
     {
         CommandStatus.Completed => "\u2714",
@@ -223,4 +226,15 @@ public enum CommandStatus
     Running,
     Completed,
     Failed
+}
+
+public class StoredCredential
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string Username { get; set; } = string.Empty;
+    public string Password { get; set; } = string.Empty;
+    public string Type { get; set; } = "Windows";
+    public string TypeDisplay => Type == "Windows" ? "WinRM" : "SSH";
+    public override string ToString() => $"{Name} ({Username})";
 }

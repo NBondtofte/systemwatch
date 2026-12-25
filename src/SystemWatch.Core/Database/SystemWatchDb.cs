@@ -114,6 +114,14 @@ public class SystemWatchDb
         }
         catch { }
 
+        try
+        {
+            var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE Machines ADD COLUMN CredentialId INTEGER";
+            alter.ExecuteNonQuery();
+        }
+        catch { }
+
         var createSettings = conn.CreateCommand();
         createSettings.CommandText = """
             CREATE TABLE IF NOT EXISTS Settings (
@@ -122,6 +130,85 @@ public class SystemWatchDb
             );
             """;
         createSettings.ExecuteNonQuery();
+
+        var createCreds = conn.CreateCommand();
+        createCreds.CommandText = """
+            CREATE TABLE IF NOT EXISTS Credentials (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                Name TEXT NOT NULL,
+                Username TEXT NOT NULL,
+                Password TEXT NOT NULL,
+                Type TEXT NOT NULL DEFAULT 'Windows'
+            );
+            """;
+        createCreds.ExecuteNonQuery();
+    }
+
+    public void AddCredential(StoredCredential cred)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = "INSERT INTO Credentials (Name, Username, Password, Type) VALUES ($name, $user, $pass, $type)";
+        cmd.Parameters.AddWithValue("$name", cred.Name);
+        cmd.Parameters.AddWithValue("$user", cred.Username);
+        cmd.Parameters.AddWithValue("$pass", cred.Password);
+        cmd.Parameters.AddWithValue("$type", cred.Type);
+        cmd.ExecuteNonQuery();
+    }
+
+    public void DeleteCredential(int id)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM Credentials WHERE Id = $id";
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.ExecuteNonQuery();
+    }
+
+    public void SetMachineCredential(string agentId, int? credentialId)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE Machines SET CredentialId = $credId WHERE AgentId = $id";
+        cmd.Parameters.AddWithValue("$id", agentId);
+        cmd.Parameters.AddWithValue("$credId", credentialId.HasValue ? credentialId.Value : DBNull.Value);
+        cmd.ExecuteNonQuery();
+    }
+
+    public void UpdateCredentialPassword(int id, string newPassword)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE Credentials SET Password = $password WHERE Id = $id";
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.Parameters.AddWithValue("$password", newPassword);
+        cmd.ExecuteNonQuery();
+    }
+
+    public List<StoredCredential> GetCredentials()
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT Id, Name, Username, Password, Type FROM Credentials ORDER BY Name";
+        var result = new List<StoredCredential>();
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            result.Add(new StoredCredential
+            {
+                Id = reader.GetInt32(0),
+                Name = reader.GetString(1),
+                Username = reader.GetString(2),
+                Password = reader.GetString(3),
+                Type = reader.GetString(4)
+            });
+        }
+        return result;
     }
 
     public void SetSetting(string key, string value)
@@ -240,7 +327,8 @@ public class SystemWatchDb
         using var conn = new SqliteConnection(_connectionString);
         conn.Open();
         var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT AgentId, Hostname, OsType, OsVersion, IpAddress, AgentVersion, LastSeen, RebootPending, WingetAvailable FROM Machines";
+        cmd.CommandText = @"SELECT m.AgentId, m.Hostname, m.OsType, m.OsVersion, m.IpAddress, m.AgentVersion, m.LastSeen, m.RebootPending, m.WingetAvailable, m.CredentialId, c.Name
+            FROM Machines m LEFT JOIN Credentials c ON m.CredentialId = c.Id";
 
         var machines = new List<MachineInfo>();
         using var reader = cmd.ExecuteReader();
@@ -256,7 +344,9 @@ public class SystemWatchDb
                 AgentVersion = reader.IsDBNull(5) ? "" : reader.GetString(5),
                 LastSeen = DateTime.Parse(reader.GetString(6)),
                 RebootPending = !reader.IsDBNull(7) && reader.GetInt32(7) == 1,
-                WingetAvailable = reader.FieldCount > 8 && !reader.IsDBNull(8) && reader.GetInt32(8) == 1
+                WingetAvailable = reader.FieldCount > 8 && !reader.IsDBNull(8) && reader.GetInt32(8) == 1,
+                CredentialId = reader.FieldCount > 9 && !reader.IsDBNull(9) ? reader.GetInt32(9) : null,
+                CredentialName = reader.FieldCount > 10 && !reader.IsDBNull(10) ? reader.GetString(10) : ""
             };
             var timeSinceLastSeen = DateTime.UtcNow - machine.LastSeen;
             machine.Status = timeSinceLastSeen.TotalMinutes < 5 ? MachineStatus.Online : MachineStatus.Offline;

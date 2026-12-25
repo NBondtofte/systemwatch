@@ -189,6 +189,70 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <!-- Dark ComboBox Style -->
+        <Style TargetType="ComboBox">
+            <Setter Property="Background" Value="#1e2130"/>
+            <Setter Property="Foreground" Value="#e2e8f0"/>
+            <Setter Property="BorderBrush" Value="#2a2e45"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="8,4"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid>
+                            <Border x:Name="Border" Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="4">
+                                <Grid>
+                                    <ContentPresenter IsHitTestVisible="False" Content="{TemplateBinding SelectionBoxItem}"
+                                                      ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                                      Margin="8,4,28,4" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                                    <TextBlock Text="▾" Foreground="#8b92a5" FontSize="12"
+                                               HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0"
+                                               IsHitTestVisible="False"/>
+                                    <ToggleButton IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
+                                                  Focusable="False" ClickMode="Press" Background="Transparent" BorderThickness="0"
+                                                  HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Opacity="0"/>
+                                </Grid>
+                            </Border>
+                            <Popup IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom"
+                                   AllowsTransparency="True" Focusable="False" PopupAnimation="Slide">
+                                <Border Background="#1e2130" BorderBrush="#2a2e45" BorderThickness="1" CornerRadius="4"
+                                        MaxHeight="300" Margin="0,2,0,0">
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                        <StackPanel IsItemsHost="True"/>
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="ComboBoxItem">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#e2e8f0"/>
+            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBoxItem">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#2a2e45"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#3b82f6"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
     <Grid>
@@ -222,6 +286,8 @@
                     <Border Height="1" Background="#1e2130" Margin="20,10"/>
 
                     <RadioButton x:Name="NavActivity" Style="{StaticResource NavButton}" Tag="ⓘ " Content="Activity Log"
+                                 Checked="Nav_Checked" GroupName="Nav"/>
+                    <RadioButton x:Name="NavCredentials" Style="{StaticResource NavButton}" Tag="🔑" Content="Credentials"
                                  Checked="Nav_Checked" GroupName="Nav"/>
                     <RadioButton x:Name="NavSettings" Style="{StaticResource NavButton}" Tag="⚙ " Content="Settings"
                                  Checked="Nav_Checked" GroupName="Nav"/>
@@ -273,6 +339,7 @@
                                          VerticalContentAlignment="Center"/>
                             </StackPanel>
                         </Border>
+                        <Button Content="+ Add Machine" Style="{StaticResource PrimaryButton}" Click="AddMachine_Click" Margin="0,0,8,0"/>
                         <Button Content="Refresh All" Style="{StaticResource ActionButton}" Click="RefreshButton_Click"/>
                     </StackPanel>
                 </Grid>
@@ -886,6 +953,147 @@
                         </DockPanel>
                     </Border>
                 </Grid>
+
+                <!-- ═══ Settings Page ═══ -->
+                <Border x:Name="SettingsPage" Visibility="Collapsed" Background="#0d0f14" Margin="24,20">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel MaxWidth="700">
+                            <!-- Storage Settings -->
+                            <TextBlock Text="Storage" FontSize="16" FontWeight="SemiBold" Foreground="#e2e8f0" Margin="0,0,0,16"/>
+                            <Border Background="#161822" CornerRadius="8" Padding="20" Margin="0,0,0,20">
+                                <StackPanel>
+                                    <TextBlock Text="Download Cache Directory" Foreground="#8b92a5" FontSize="12" Margin="0,0,0,6"/>
+                                    <DockPanel Margin="0,0,0,16">
+                                        <Button DockPanel.Dock="Right" Content="Browse..." Click="BrowseCacheDir_Click"
+                                                Background="#2a2e45" Foreground="#e2e8f0" BorderThickness="0"
+                                                Padding="12,6" Margin="8,0,0,0" Cursor="Hand"/>
+                                        <TextBox x:Name="CacheDirBox" Background="#1e2130" Foreground="#e2e8f0"
+                                                 BorderBrush="#2a2e45" Padding="8,6" FontSize="12"/>
+                                    </DockPanel>
+                                    <TextBlock Text="Current cache size:" Foreground="#8b92a5" FontSize="12" Margin="0,0,0,4"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
+                                        <TextBlock x:Name="CacheSizeText" Text="Calculating..." Foreground="#e2e8f0" FontSize="13" FontWeight="SemiBold"/>
+                                        <Button Content="Clear Cache" Click="ClearCache_Click" Margin="16,0,0,0"
+                                                Background="#7f1d1d" Foreground="#fca5a5" BorderThickness="0"
+                                                Padding="10,4" Cursor="Hand" FontSize="11"/>
+                                    </StackPanel>
+                                    <TextBlock Text="Auto-delete cached files after" Foreground="#8b92a5" FontSize="12" Margin="0,0,0,6"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <ComboBox x:Name="CacheRetentionCombo" Background="#1e2130" Foreground="#e2e8f0"
+                                                  BorderBrush="#2a2e45" Padding="8,4" FontSize="12" Width="120"
+                                                  SelectionChanged="CacheRetention_Changed">
+                                            <ComboBoxItem Content="7 days" Tag="7"/>
+                                            <ComboBoxItem Content="14 days" Tag="14"/>
+                                            <ComboBoxItem Content="30 days" Tag="30" IsSelected="True"/>
+                                            <ComboBoxItem Content="60 days" Tag="60"/>
+                                            <ComboBoxItem Content="90 days" Tag="90"/>
+                                            <ComboBoxItem Content="Never" Tag="0"/>
+                                        </ComboBox>
+                                        <TextBlock Text="(default: 30 days)" Foreground="#5a6178" FontSize="11" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Server Settings -->
+                            <TextBlock Text="Server" FontSize="16" FontWeight="SemiBold" Foreground="#e2e8f0" Margin="0,0,0,16"/>
+                            <Border Background="#161822" CornerRadius="8" Padding="20" Margin="0,0,0,20">
+                                <StackPanel>
+                                    <TextBlock Text="gRPC Port (agent communication)" Foreground="#8b92a5" FontSize="12" Margin="0,0,0,6"/>
+                                    <TextBox x:Name="GrpcPortBox" Text="5000" Background="#1e2130" Foreground="#e2e8f0"
+                                             BorderBrush="#2a2e45" Padding="8,6" FontSize="12" Width="120" HorizontalAlignment="Left"
+                                             Margin="0,0,0,16" IsReadOnly="True"/>
+                                    <TextBlock Text="HTTP Port (file serving)" Foreground="#8b92a5" FontSize="12" Margin="0,0,0,6"/>
+                                    <TextBox x:Name="HttpPortBox" Text="5001" Background="#1e2130" Foreground="#e2e8f0"
+                                             BorderBrush="#2a2e45" Padding="8,6" FontSize="12" Width="120" HorizontalAlignment="Left"
+                                             Margin="0,0,0,16" IsReadOnly="True"/>
+                                    <TextBlock Text="Heartbeat timeout (seconds before marking offline)" Foreground="#8b92a5" FontSize="12" Margin="0,0,0,6"/>
+                                    <ComboBox x:Name="HeartbeatTimeoutCombo" Background="#1e2130" Foreground="#e2e8f0"
+                                              BorderBrush="#2a2e45" Padding="8,4" FontSize="12" Width="120"
+                                              SelectionChanged="HeartbeatTimeout_Changed">
+                                        <ComboBoxItem Content="2 minutes" Tag="120"/>
+                                        <ComboBoxItem Content="5 minutes" Tag="300" IsSelected="True"/>
+                                        <ComboBoxItem Content="10 minutes" Tag="600"/>
+                                        <ComboBoxItem Content="30 minutes" Tag="1800"/>
+                                    </ComboBox>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- About -->
+                            <TextBlock Text="About" FontSize="16" FontWeight="SemiBold" Foreground="#e2e8f0" Margin="0,0,0,16"/>
+                            <Border Background="#161822" CornerRadius="8" Padding="20">
+                                <StackPanel>
+                                    <TextBlock Text="SystemWatch Manager" Foreground="#e2e8f0" FontSize="14" FontWeight="SemiBold"/>
+                                    <TextBlock x:Name="ManagerVersionText" Text="Version 1.0.9" Foreground="#8b92a5" FontSize="12" Margin="0,4,0,8"/>
+                                    <TextBlock x:Name="DbPathText" Text="" Foreground="#5a6178" FontSize="11"/>
+                                    <TextBlock x:Name="CachePathText" Text="" Foreground="#5a6178" FontSize="11" Margin="0,2,0,0"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+
+                <!-- ═══ Credentials Page ═══ -->
+                <Border x:Name="CredentialsPage" Visibility="Collapsed" Background="#0d0f14" Margin="24,20">
+                    <StackPanel>
+                        <TextBlock Text="Stored credentials for remote agent deployment and management. Use admin accounts with WinRM (Windows) or SSH (Linux) access."
+                                   Foreground="#8b92a5" FontSize="12" Margin="0,0,0,16" TextWrapping="Wrap"/>
+                        <Border Background="#161822" CornerRadius="8" Padding="20">
+                            <StackPanel>
+                                <DataGrid x:Name="CredentialsGrid" AutoGenerateColumns="False" CanUserAddRows="False"
+                                          Background="Transparent" Foreground="#e2e8f0" BorderThickness="0"
+                                          RowBackground="#161822" AlternatingRowBackground="#1a1d2e"
+                                          GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#1e2130"
+                                          HeadersVisibility="Column" RowHeight="36" MaxHeight="400"
+                                          SelectionMode="Single" SelectionUnit="FullRow">
+                                    <DataGrid.ColumnHeaderStyle>
+                                        <Style TargetType="DataGridColumnHeader">
+                                            <Setter Property="Background" Value="#111318"/>
+                                            <Setter Property="Foreground" Value="#8b92a5"/>
+                                            <Setter Property="Padding" Value="10,8"/>
+                                            <Setter Property="FontSize" Value="11"/>
+                                            <Setter Property="FontWeight" Value="SemiBold"/>
+                                            <Setter Property="BorderBrush" Value="#1e2130"/>
+                                            <Setter Property="BorderThickness" Value="0,0,0,1"/>
+                                        </Style>
+                                    </DataGrid.ColumnHeaderStyle>
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="NAME" Binding="{Binding Name}" Width="200" IsReadOnly="True">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#e2e8f0"/><Setter Property="Padding" Value="10,0"/><Setter Property="FontWeight" Value="Medium"/></Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn Header="USERNAME" Binding="{Binding Username}" Width="200" IsReadOnly="True">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#e2e8f0"/><Setter Property="Padding" Value="10,0"/><Setter Property="FontFamily" Value="Consolas"/></Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn Header="TYPE" Binding="{Binding TypeDisplay}" Width="120" IsReadOnly="True">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#8b92a5"/><Setter Property="Padding" Value="10,0"/></Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn Header="PASSWORD" Width="*" IsReadOnly="True">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock"><Setter Property="Text" Value="••••••••"/><Setter Property="Foreground" Value="#5a6178"/><Setter Property="Padding" Value="10,0"/></Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                                <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                                    <Button Content="+ Add Credential" Click="AddCredential_Click"
+                                            Background="#1d4ed8" Foreground="White" BorderThickness="0"
+                                            Padding="14,8" Cursor="Hand" FontSize="12" FontWeight="SemiBold" Margin="0,0,8,0"/>
+                                    <Button Content="Change Password" Click="EditCredentialPassword_Click"
+                                            Background="#2a2e45" Foreground="#e2e8f0" BorderThickness="0"
+                                            Padding="14,8" Cursor="Hand" FontSize="12" Margin="0,0,8,0"/>
+                                    <Button Content="Delete" Click="DeleteCredential_Click"
+                                            Background="#7f1d1d" Foreground="#fca5a5" BorderThickness="0"
+                                            Padding="14,8" Cursor="Hand" FontSize="12"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
             </Grid>
 
             <!-- Activity Log -->
@@ -960,7 +1168,18 @@
                                                              BorderThickness="0"
                                                              Minimum="0" Maximum="100"
                                                              Value="{Binding ProgressPct, Mode=OneWay}"
-                                                             IsIndeterminate="{Binding IsIndeterminate, Mode=OneWay}"/>
+                                                             IsIndeterminate="False">
+                                                    <ProgressBar.Style>
+                                                        <Style TargetType="ProgressBar">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding HasProgress}" Value="False">
+                                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </ProgressBar.Style>
+                                                </ProgressBar>
                                             </StackPanel>
                                             <!-- Normal result for completed/failed -->
                                             <TextBlock Text="{Binding ResultDisplay}" Foreground="#8b92a5" FontSize="11"

@@ -42,6 +42,9 @@ public partial class MainWindow : Window
             "SystemWatch", "updates");
         System.IO.Directory.CreateDirectory(_updateDir);
 
+        InitSettings();
+        CleanExpiredCache();
+
         _http = new HttpClient(new HttpClientHandler { UseDefaultCredentials = true });
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("SystemWatch/1.0");
         _http.DefaultRequestHeaders.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true };
@@ -126,6 +129,8 @@ public partial class MainWindow : Window
         DashboardPage.Visibility = Visibility.Collapsed;
         MachineViewPage.Visibility = Visibility.Collapsed;
         DeploymentsPage.Visibility = Visibility.Collapsed;
+        SettingsPage.Visibility = Visibility.Collapsed;
+        CredentialsPage.Visibility = Visibility.Collapsed;
 
         if (sender == NavDashboard)
         {
@@ -148,10 +153,17 @@ public partial class MainWindow : Window
             DashboardPage.Visibility = Visibility.Visible;
             PageTitle.Text = "Activity Log";
         }
+        else if (sender == NavCredentials)
+        {
+            CredentialsPage.Visibility = Visibility.Visible;
+            PageTitle.Text = "Credentials";
+            LoadCredentials();
+        }
         else if (sender == NavSettings)
         {
-            DashboardPage.Visibility = Visibility.Visible;
+            SettingsPage.Visibility = Visibility.Visible;
             PageTitle.Text = "Settings";
+            LoadSettings();
         }
     }
 
@@ -579,6 +591,9 @@ public partial class MainWindow : Window
         }
 
         stack.Children.Add(MenuSep());
+        var credLabel = selected.Count == 1 && !string.IsNullOrEmpty(selected[0].CredentialName)
+            ? $"Assign Credential ({selected[0].CredentialName})" : "Assign Credential";
+        stack.Children.Add(MenuItem(credLabel, () => { popup.IsOpen = false; AssignCredential(selected); }));
         stack.Children.Add(MenuItem("Export to CSV...", () => { popup.IsOpen = false; ExportToCsv(selected); }));
 
         if (selected.Count == 1)
@@ -780,6 +795,57 @@ public partial class MainWindow : Window
     }
 
     // ── Context menu actions: Delete Machine ──
+
+    private void AssignCredential(List<MachineInfo> machines)
+    {
+        var creds = _db.GetCredentials();
+        if (creds.Count == 0)
+        {
+            MessageBox.Show("No credentials saved. Go to Credentials in the menu to add one first.", "Info", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var dlg = new Window
+        {
+            Title = "Assign Credential", Width = 400, Height = 220,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = this,
+            Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#161822")),
+            ResizeMode = ResizeMode.NoResize
+        };
+        var stack = new StackPanel { Margin = new Thickness(24) };
+
+        var names = string.Join(", ", machines.Select(m => m.Hostname));
+        stack.Children.Add(new TextBlock { Text = $"Assign credential to: {names}", Foreground = System.Windows.Media.Brushes.LightGray, FontSize = 12, Margin = new Thickness(0, 0, 0, 16), TextWrapping = TextWrapping.Wrap });
+
+        stack.Children.Add(new TextBlock { Text = "Credential:", Foreground = System.Windows.Media.Brushes.LightGray, FontSize = 12, Margin = new Thickness(0, 0, 0, 6) });
+        var credCombo = new ComboBox { Margin = new Thickness(0, 0, 0, 8) };
+        credCombo.Items.Add(new ComboBoxItem { Content = "(None)", Tag = -1 });
+        foreach (var c in creds) credCombo.Items.Add(new ComboBoxItem { Content = $"{c.Name} ({c.Username} — {c.TypeDisplay})", Tag = c.Id });
+        var currentCred = machines.Count == 1 ? machines[0].CredentialId : null;
+        credCombo.SelectedIndex = currentCred.HasValue ? creds.FindIndex(c => c.Id == currentCred.Value) + 1 : 0;
+        if (credCombo.SelectedIndex < 0) credCombo.SelectedIndex = 0;
+        stack.Children.Add(credCombo);
+
+        var saveBtn = new Button
+        {
+            Content = "Save", Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#1d4ed8")),
+            Foreground = System.Windows.Media.Brushes.White, Padding = new Thickness(16, 6, 16, 6),
+            Margin = new Thickness(0, 12, 0, 0), HorizontalAlignment = HorizontalAlignment.Right,
+            Cursor = System.Windows.Input.Cursors.Hand, BorderThickness = new Thickness(0)
+        };
+        saveBtn.Click += (_, _) =>
+        {
+            var selectedItem = credCombo.SelectedItem as ComboBoxItem;
+            var credId = selectedItem?.Tag is int id && id >= 0 ? (int?)id : null;
+            foreach (var m in machines)
+                _db.SetMachineCredential(m.AgentId, credId);
+            dlg.DialogResult = true;
+        };
+        stack.Children.Add(saveBtn);
+        dlg.Content = stack;
+
+        if (dlg.ShowDialog() == true) RefreshMachines();
+    }
 
     private void DeleteMachine(MachineInfo machine)
     {
@@ -1204,48 +1270,971 @@ echo ""Agent update scheduled. Service will restart in ~10 seconds. Install dir:
         RefreshActivityLog();
     }
 
-    private void InstallWinget_Click(object sender, RoutedEventArgs e)
+    private async void InstallWinget_Click(object sender, RoutedEventArgs e)
     {
         if (_selectedMachine == null) return;
         var confirm = MessageBox.Show(
-            $"Install winget (Windows Package Manager) on {_selectedMachine.Hostname}?\n\nThis will download and install the latest version from GitHub.",
+            $"Install winget (Windows Package Manager) on {_selectedMachine.Hostname}?\n\nThe manager will download winget from GitHub and serve it to the agent.",
             "Install winget", MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (confirm != MessageBoxResult.Yes) return;
 
-        var script = @"
+        try
+        {
+            var vcLibsPath = System.IO.Path.Combine(_updateDir, "vclibs.appx");
+            var msixPath = System.IO.Path.Combine(_updateDir, "winget.msixbundle");
+            var licensePath = System.IO.Path.Combine(_updateDir, "winget-license.xml");
+
+            if (!System.IO.File.Exists(msixPath))
+            {
+                MessageBox.Show("Downloading winget files from GitHub... This may take a minute.", "Downloading", MessageBoxButton.OK, MessageBoxImage.Information);
+
+                var json = await _http.GetStringAsync("https://api.github.com/repos/microsoft/winget-cli/releases/latest");
+                var release = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(json);
+                var assets = release.GetProperty("assets");
+
+                string? msixUrl = null, licenseUrl = null;
+                foreach (var asset in assets.EnumerateArray())
+                {
+                    var name = asset.GetProperty("name").GetString() ?? "";
+                    if (name.EndsWith(".msixbundle")) msixUrl = asset.GetProperty("browser_download_url").GetString();
+                    if (name.Contains("License") && name.EndsWith(".xml")) licenseUrl = asset.GetProperty("browser_download_url").GetString();
+                }
+
+                if (msixUrl == null) { MessageBox.Show("Could not find winget download URL.", "Error", MessageBoxButton.OK, MessageBoxImage.Error); return; }
+
+                if (!System.IO.File.Exists(vcLibsPath))
+                {
+                    var vcData = await _http.GetByteArrayAsync("https://aka.ms/Microsoft.VCLibs.x64.14.00.Desktop.appx");
+                    await System.IO.File.WriteAllBytesAsync(vcLibsPath, vcData);
+                }
+                var msixData = await _http.GetByteArrayAsync(msixUrl);
+                await System.IO.File.WriteAllBytesAsync(msixPath, msixData);
+                if (licenseUrl != null)
+                {
+                    var licData = await _http.GetByteArrayAsync(licenseUrl);
+                    await System.IO.File.WriteAllBytesAsync(licensePath, licData);
+                }
+            }
+
+            var localIp = GetLocalIp();
+            var baseUrl = $"http://{localIp}:5001/agent-update";
+            var hasLicense = System.IO.File.Exists(licensePath);
+
+            var script = $@"
 $ErrorActionPreference = 'Stop'
-# Download latest winget from GitHub
-$releases = Invoke-RestMethod 'https://api.github.com/repos/microsoft/winget-cli/releases/latest'
-$msixUrl = $releases.assets | Where-Object { $_.name -match '\.msixbundle$' } | Select-Object -First 1 -ExpandProperty browser_download_url
-$licenseUrl = $releases.assets | Where-Object { $_.name -match 'License.*\.xml$' } | Select-Object -First 1 -ExpandProperty browser_download_url
-$vcLibsUrl = 'https://aka.ms/Microsoft.VCLibs.x64.14.00.Desktop.appx'
-$uiXamlUrl = ($releases.assets | Where-Object { $_.name -match 'Microsoft\.UI\.Xaml.*\.appx$' } | Select-Object -First 1 -ExpandProperty browser_download_url)
 $tempDir = Join-Path $env:TEMP 'winget-install'
 New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
-# Download VCLibs dependency
-Invoke-WebRequest -Uri $vcLibsUrl -OutFile (Join-Path $tempDir 'vclibs.appx')
+Invoke-WebRequest -Uri '{baseUrl}/vclibs.appx' -OutFile (Join-Path $tempDir 'vclibs.appx')
 Add-AppxProvisionedPackage -Online -PackagePath (Join-Path $tempDir 'vclibs.appx') -SkipLicense -ErrorAction SilentlyContinue
-# Download and install winget
-Invoke-WebRequest -Uri $msixUrl -OutFile (Join-Path $tempDir 'winget.msixbundle')
-if ($licenseUrl) { Invoke-WebRequest -Uri $licenseUrl -OutFile (Join-Path $tempDir 'license.xml') }
-$licPath = Join-Path $tempDir 'license.xml'
-if (Test-Path $licPath) {
-    Add-AppxProvisionedPackage -Online -PackagePath (Join-Path $tempDir 'winget.msixbundle') -LicensePath $licPath
-} else {
-    Add-AppxPackage -Path (Join-Path $tempDir 'winget.msixbundle') -ForceApplicationShutdown
-}
+Invoke-WebRequest -Uri '{baseUrl}/winget.msixbundle' -OutFile (Join-Path $tempDir 'winget.msixbundle')
+{(hasLicense ? $"Invoke-WebRequest -Uri '{baseUrl}/winget-license.xml' -OutFile (Join-Path $tempDir 'license.xml')\nAdd-AppxProvisionedPackage -Online -PackagePath (Join-Path $tempDir 'winget.msixbundle') -LicensePath (Join-Path $tempDir 'license.xml')" : "Add-AppxPackage -Path (Join-Path $tempDir 'winget.msixbundle') -ForceApplicationShutdown")}
 Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue
 Write-Output 'winget installed successfully'
 ";
-        var cmd = new PendingCommand
+            var cmd = new PendingCommand
+            {
+                AgentId = _selectedMachine.AgentId,
+                CommandType = "run_powershell",
+                Payload = System.Text.Json.JsonSerializer.Serialize(new { script }),
+                TargetHostname = _selectedMachine.Hostname
+            };
+            _db.AddCommand(cmd);
+            RefreshActivityLog();
+        }
+        catch (Exception ex)
         {
-            AgentId = _selectedMachine.AgentId,
-            CommandType = "run_powershell",
-            Payload = System.Text.Json.JsonSerializer.Serialize(new { script }),
-            TargetHostname = _selectedMachine.Hostname
+            MessageBox.Show($"Failed to download winget: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    // ── Settings ──
+
+    private string _settingsPath = "";
+    private Dictionary<string, string> _settings = new();
+
+    private void InitSettings()
+    {
+        _settingsPath = System.IO.Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "SystemWatch", "settings.json");
+        if (System.IO.File.Exists(_settingsPath))
+        {
+            try { _settings = JsonSerializer.Deserialize<Dictionary<string, string>>(System.IO.File.ReadAllText(_settingsPath)) ?? new(); }
+            catch { _settings = new(); }
+        }
+
+        if (_settings.TryGetValue("CacheDir", out var dir) && !string.IsNullOrEmpty(dir))
+        {
+            _updateDir = dir;
+            System.IO.Directory.CreateDirectory(_updateDir);
+        }
+    }
+
+    private void SaveSettings()
+    {
+        System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(_settingsPath)!);
+        System.IO.File.WriteAllText(_settingsPath, JsonSerializer.Serialize(_settings, new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    private string GetSetting(string key, string defaultValue) =>
+        _settings.TryGetValue(key, out var val) ? val : defaultValue;
+
+    private void SetSetting(string key, string value)
+    {
+        _settings[key] = value;
+        SaveSettings();
+    }
+
+    private void LoadSettings()
+    {
+        CacheDirBox.Text = _updateDir;
+        CachePathText.Text = $"Cache: {_updateDir}";
+        DbPathText.Text = $"Database: {System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SystemWatch", "systemwatch.db")}";
+
+        var retentionDays = GetSetting("CacheRetentionDays", "30");
+        foreach (ComboBoxItem item in CacheRetentionCombo.Items)
+            if ((string)item.Tag == retentionDays) { CacheRetentionCombo.SelectedItem = item; break; }
+
+        var timeoutSec = GetSetting("HeartbeatTimeoutSeconds", "300");
+        foreach (ComboBoxItem item in HeartbeatTimeoutCombo.Items)
+            if ((string)item.Tag == timeoutSec) { HeartbeatTimeoutCombo.SelectedItem = item; break; }
+
+        UpdateCacheSize();
+        LoadCredentials();
+    }
+
+    private void UpdateCacheSize()
+    {
+        try
+        {
+            var dir = new System.IO.DirectoryInfo(_updateDir);
+            if (!dir.Exists) { CacheSizeText.Text = "0 MB"; return; }
+            var totalBytes = dir.GetFiles("*", System.IO.SearchOption.AllDirectories).Sum(f => f.Length);
+            var mb = totalBytes / (1024.0 * 1024.0);
+            CacheSizeText.Text = mb < 1024 ? $"{mb:F1} MB ({dir.GetFiles().Length} files)" : $"{mb / 1024:F1} GB ({dir.GetFiles().Length} files)";
+        }
+        catch { CacheSizeText.Text = "Unknown"; }
+    }
+
+    private void BrowseCacheDir_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Select cache directory", InitialDirectory = _updateDir };
+        if (dialog.ShowDialog() == true)
+        {
+            _updateDir = dialog.FolderName;
+            SetSetting("CacheDir", _updateDir);
+            CacheDirBox.Text = _updateDir;
+            CachePathText.Text = $"Cache: {_updateDir}";
+            UpdateCacheSize();
+        }
+    }
+
+    private void ClearCache_Click(object sender, RoutedEventArgs e)
+    {
+        var confirm = MessageBox.Show("Delete all cached files (agent packages, winget installer, etc.)?\n\nThey will be re-downloaded when needed.",
+            "Clear Cache", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (confirm != MessageBoxResult.Yes) return;
+        try
+        {
+            foreach (var file in System.IO.Directory.GetFiles(_updateDir))
+                System.IO.File.Delete(file);
+            UpdateCacheSize();
+            MessageBox.Show("Cache cleared.", "Done", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex) { MessageBox.Show($"Error: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error); }
+    }
+
+    private void CacheRetention_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_settingsPath) || CacheRetentionCombo?.SelectedItem is not ComboBoxItem item) return;
+        SetSetting("CacheRetentionDays", (string)item.Tag);
+    }
+
+    private void HeartbeatTimeout_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_settingsPath) || HeartbeatTimeoutCombo?.SelectedItem is not ComboBoxItem item) return;
+        SetSetting("HeartbeatTimeoutSeconds", (string)item.Tag);
+    }
+
+    private void CleanExpiredCache()
+    {
+        var daysStr = GetSetting("CacheRetentionDays", "30");
+        if (!int.TryParse(daysStr, out var days) || days <= 0) return;
+        try
+        {
+            var cutoff = DateTime.Now.AddDays(-days);
+            foreach (var file in System.IO.Directory.GetFiles(_updateDir))
+            {
+                if (System.IO.File.GetLastWriteTime(file) < cutoff)
+                    System.IO.File.Delete(file);
+            }
+        }
+        catch { }
+    }
+
+    // ── Credentials ──
+
+    private void LoadCredentials()
+    {
+        var creds = _db.GetCredentials();
+        CredentialsGrid.ItemsSource = creds;
+    }
+
+    private void AddCredential_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Window
+        {
+            Title = "Add Credential", Width = 400, Height = 300,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = this,
+            Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#161822")),
+            ResizeMode = ResizeMode.NoResize
         };
-        _db.AddCommand(cmd);
-        RefreshActivityLog();
+        var grid = new Grid { Margin = new Thickness(20) };
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var nameLabel = new TextBlock { Text = "Name:", Foreground = System.Windows.Media.Brushes.LightGray, Margin = new Thickness(0, 0, 10, 10), VerticalAlignment = VerticalAlignment.Center };
+        var nameBox = new TextBox { Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#1e2130")), Foreground = System.Windows.Media.Brushes.White, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 10) };
+        Grid.SetRow(nameLabel, 0); Grid.SetColumn(nameLabel, 0);
+        Grid.SetRow(nameBox, 0); Grid.SetColumn(nameBox, 1);
+
+        var userLabel = new TextBlock { Text = "Username:", Foreground = System.Windows.Media.Brushes.LightGray, Margin = new Thickness(0, 0, 10, 10), VerticalAlignment = VerticalAlignment.Center };
+        var userBox = new TextBox { Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#1e2130")), Foreground = System.Windows.Media.Brushes.White, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 10) };
+        Grid.SetRow(userLabel, 1); Grid.SetColumn(userLabel, 0);
+        Grid.SetRow(userBox, 1); Grid.SetColumn(userBox, 1);
+
+        var passLabel = new TextBlock { Text = "Password:", Foreground = System.Windows.Media.Brushes.LightGray, Margin = new Thickness(0, 0, 10, 10), VerticalAlignment = VerticalAlignment.Center };
+        var passBox = new System.Windows.Controls.PasswordBox { Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#1e2130")), Foreground = System.Windows.Media.Brushes.White, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 10) };
+        Grid.SetRow(passLabel, 2); Grid.SetColumn(passLabel, 0);
+        Grid.SetRow(passBox, 2); Grid.SetColumn(passBox, 1);
+
+        var typeLabel = new TextBlock { Text = "Type:", Foreground = System.Windows.Media.Brushes.LightGray, Margin = new Thickness(0, 0, 10, 10), VerticalAlignment = VerticalAlignment.Center };
+        var typeCombo = new ComboBox { Margin = new Thickness(0, 0, 0, 10) };
+        typeCombo.Items.Add("Windows");
+        typeCombo.Items.Add("Linux");
+        typeCombo.SelectedIndex = 0;
+        Grid.SetRow(typeLabel, 3); Grid.SetColumn(typeLabel, 0);
+        Grid.SetRow(typeCombo, 3); Grid.SetColumn(typeCombo, 1);
+
+        var saveBtn = new Button { Content = "Save", Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#1d4ed8")), Foreground = System.Windows.Media.Brushes.White, Padding = new Thickness(16, 6, 16, 6), Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Right, Cursor = System.Windows.Input.Cursors.Hand, BorderThickness = new Thickness(0) };
+        Grid.SetRow(saveBtn, 4); Grid.SetColumn(saveBtn, 1);
+
+        grid.Children.Add(nameLabel); grid.Children.Add(nameBox);
+        grid.Children.Add(userLabel); grid.Children.Add(userBox);
+        grid.Children.Add(passLabel); grid.Children.Add(passBox);
+        grid.Children.Add(typeLabel); grid.Children.Add(typeCombo);
+        grid.Children.Add(saveBtn);
+        dlg.Content = grid;
+
+        saveBtn.Click += (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(nameBox.Text) || string.IsNullOrWhiteSpace(userBox.Text))
+            { MessageBox.Show("Name and username are required.", "Error", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+            _db.AddCredential(new StoredCredential { Name = nameBox.Text.Trim(), Username = userBox.Text.Trim(), Password = passBox.Password, Type = typeCombo.SelectedItem?.ToString() ?? "Windows" });
+            dlg.DialogResult = true;
+        };
+        if (dlg.ShowDialog() == true) LoadCredentials();
+    }
+
+    private void DeleteCredential_Click(object sender, RoutedEventArgs e)
+    {
+        if (CredentialsGrid.SelectedItem is not StoredCredential cred) { MessageBox.Show("Select a credential first.", "Info", MessageBoxButton.OK, MessageBoxImage.Information); return; }
+        var confirm = MessageBox.Show($"Delete credential '{cred.Name}'?", "Confirm", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (confirm == MessageBoxResult.Yes) { _db.DeleteCredential(cred.Id); LoadCredentials(); }
+    }
+
+    private void EditCredentialPassword_Click(object sender, RoutedEventArgs e)
+    {
+        if (CredentialsGrid.SelectedItem is not StoredCredential cred)
+        { MessageBox.Show("Select a credential first.", "Info", MessageBoxButton.OK, MessageBoxImage.Information); return; }
+
+        var dlg = new Window
+        {
+            Title = $"Change Password — {cred.Name}", Width = 400, Height = 200,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = this,
+            Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#161822")),
+            ResizeMode = ResizeMode.NoResize
+        };
+        var stack = new StackPanel { Margin = new Thickness(24) };
+
+        var info = new TextBlock { Text = $"Credential: {cred.Name} ({cred.Username})", Foreground = System.Windows.Media.Brushes.LightGray, FontSize = 12, Margin = new Thickness(0, 0, 0, 16) };
+        stack.Children.Add(info);
+
+        var passLabel = new TextBlock { Text = "New Password:", Foreground = System.Windows.Media.Brushes.LightGray, FontSize = 12, Margin = new Thickness(0, 0, 0, 6) };
+        stack.Children.Add(passLabel);
+
+        var passBox = new System.Windows.Controls.PasswordBox
+        {
+            Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#1e2130")),
+            Foreground = System.Windows.Media.Brushes.White, Padding = new Thickness(8, 6, 8, 6), FontSize = 13
+        };
+        stack.Children.Add(passBox);
+
+        var saveBtn = new Button
+        {
+            Content = "Save", Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#1d4ed8")),
+            Foreground = System.Windows.Media.Brushes.White, Padding = new Thickness(16, 6, 16, 6),
+            Margin = new Thickness(0, 16, 0, 0), HorizontalAlignment = HorizontalAlignment.Right,
+            Cursor = System.Windows.Input.Cursors.Hand, BorderThickness = new Thickness(0)
+        };
+        saveBtn.Click += (_, _) =>
+        {
+            if (string.IsNullOrEmpty(passBox.Password)) { MessageBox.Show("Password cannot be empty.", "Error", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+            _db.UpdateCredentialPassword(cred.Id, passBox.Password);
+            dlg.DialogResult = true;
+        };
+        stack.Children.Add(saveBtn);
+        dlg.Content = stack;
+
+        if (dlg.ShowDialog() == true)
+        {
+            MessageBox.Show("Password updated.", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
+            LoadCredentials();
+        }
+    }
+
+    private void AddMachine_Click(object sender, RoutedEventArgs e)
+    {
+        var creds = _db.GetCredentials();
+
+        var dlg = new Window
+        {
+            Title = "Add Machine", Width = 500, Height = 420,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = this,
+            Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#161822")),
+            ResizeMode = ResizeMode.NoResize
+        };
+
+        var stack = new StackPanel { Margin = new Thickness(24) };
+
+        var title = new TextBlock { Text = "Deploy agent to a new machine", Foreground = System.Windows.Media.Brushes.White, FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 16) };
+        stack.Children.Add(title);
+
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(100) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        for (int i = 0; i < 4; i++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var ipLabel = new TextBlock { Text = "IP / Hostname:", Foreground = System.Windows.Media.Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 10) };
+        var ipBox = new TextBox { Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#1e2130")), Foreground = System.Windows.Media.Brushes.White, Padding = new Thickness(8, 6, 8, 6), Margin = new Thickness(0, 0, 8, 10) };
+        var dnsBtn = new Button { Content = "Check DNS", Foreground = System.Windows.Media.Brushes.White, Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#374151")), Padding = new Thickness(10, 4, 10, 4), BorderThickness = new Thickness(0), Cursor = System.Windows.Input.Cursors.Hand, Margin = new Thickness(0, 0, 0, 10), VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetRow(ipLabel, 0); Grid.SetColumn(ipLabel, 0);
+        Grid.SetRow(ipBox, 0); Grid.SetColumn(ipBox, 1);
+        Grid.SetRow(dnsBtn, 0); Grid.SetColumn(dnsBtn, 2);
+
+        var osLabel = new TextBlock { Text = "OS Type:", Foreground = System.Windows.Media.Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 10) };
+        var osCombo = new ComboBox { Margin = new Thickness(0, 0, 0, 10) };
+        osCombo.Items.Add(new ComboBoxItem { Content = "Windows" });
+        osCombo.Items.Add(new ComboBoxItem { Content = "Linux" });
+        osCombo.SelectedIndex = 0;
+        Grid.SetRow(osLabel, 1); Grid.SetColumn(osLabel, 0);
+        Grid.SetRow(osCombo, 1); Grid.SetColumn(osCombo, 1); Grid.SetColumnSpan(osCombo, 2);
+
+        var credLabel = new TextBlock { Text = "Credential:", Foreground = System.Windows.Media.Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 10) };
+        var credCombo = new ComboBox { Margin = new Thickness(0, 0, 0, 10) };
+        foreach (var c in creds) credCombo.Items.Add(c);
+        if (creds.Count > 0) credCombo.SelectedIndex = 0;
+        Grid.SetRow(credLabel, 2); Grid.SetColumn(credLabel, 0);
+        Grid.SetRow(credCombo, 2); Grid.SetColumn(credCombo, 1); Grid.SetColumnSpan(credCombo, 2);
+
+        grid.Children.Add(ipLabel); grid.Children.Add(ipBox); grid.Children.Add(dnsBtn);
+        grid.Children.Add(osLabel); grid.Children.Add(osCombo);
+        grid.Children.Add(credLabel); grid.Children.Add(credCombo);
+        stack.Children.Add(grid);
+
+        var dnsResult = new TextBlock { Foreground = System.Windows.Media.Brushes.LightGray, FontSize = 11, Margin = new Thickness(0, 0, 0, 10), TextWrapping = TextWrapping.Wrap };
+        stack.Children.Add(dnsResult);
+
+        dnsBtn.Click += async (_, _) =>
+        {
+            var host = ipBox.Text?.Trim();
+            if (string.IsNullOrEmpty(host)) { dnsResult.Text = "Enter an IP or hostname first."; dnsResult.Foreground = System.Windows.Media.Brushes.OrangeRed; return; }
+            dnsResult.Text = "Resolving...";
+            dnsResult.Foreground = System.Windows.Media.Brushes.LightGray;
+            try
+            {
+                var entry = await System.Threading.Tasks.Task.Run(() => System.Net.Dns.GetHostEntry(host));
+                var ips = string.Join(", ", entry.AddressList.Select(a => a.ToString()));
+                dnsResult.Text = $"✓ Resolved: {entry.HostName} → {ips}";
+                dnsResult.Foreground = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#22c55e"));
+                if (System.Net.IPAddress.TryParse(host, out _) && !string.IsNullOrEmpty(entry.HostName))
+                    dnsResult.Text += $"\n  Hostname: {entry.HostName}";
+            }
+            catch (Exception ex)
+            {
+                dnsResult.Text = $"✗ DNS lookup failed: {ex.Message}";
+                dnsResult.Foreground = System.Windows.Media.Brushes.OrangeRed;
+            }
+        };
+
+        var noCredsNote = new TextBlock { Foreground = System.Windows.Media.Brushes.OrangeRed, FontSize = 11, Margin = new Thickness(0, 0, 0, 10), TextWrapping = TextWrapping.Wrap };
+        if (creds.Count == 0) noCredsNote.Text = "No credentials saved. Go to Credentials in the menu to add one first.";
+        stack.Children.Add(noCredsNote);
+
+        var deployBtn = new Button { Content = "Deploy Agent", Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#1d4ed8")), Foreground = System.Windows.Media.Brushes.White, Padding = new Thickness(16, 8, 16, 8), Cursor = System.Windows.Input.Cursors.Hand, BorderThickness = new Thickness(0), FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
+        stack.Children.Add(deployBtn);
+
+        dlg.Content = stack;
+
+        deployBtn.Click += async (_, _) =>
+        {
+            var ip = ipBox.Text?.Trim();
+            if (string.IsNullOrEmpty(ip)) { MessageBox.Show("Enter an IP address or hostname.", "Error", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+            if (credCombo.SelectedItem is not StoredCredential cred) { MessageBox.Show("Select a credential first.", "Error", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+            var osType = (osCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Windows";
+
+            deployBtn.IsHitTestVisible = false;
+            deployBtn.Focusable = false;
+            deployBtn.Content = "Deploying...";
+            deployBtn.Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#374151"));
+            deployBtn.Foreground = System.Windows.Media.Brushes.White;
+            noCredsNote.Foreground = System.Windows.Media.Brushes.LightGray;
+            noCredsNote.Text = "Connecting to target machine...";
+
+            try
+            {
+                await DeployAgentToMachine(ip, osType, cred, (status) =>
+                {
+                    Dispatcher.Invoke(() => noCredsNote.Text = status);
+                });
+                dlg.Close();
+            }
+            catch
+            {
+                deployBtn.IsHitTestVisible = true;
+                deployBtn.Focusable = true;
+                deployBtn.Content = "Deploy Agent";
+                deployBtn.Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#1d4ed8"));
+            }
+        };
+
+        dlg.ShowDialog();
+    }
+
+    private async Task DeployAgentToMachine(string ip, string osType, StoredCredential cred, Action<string>? onProgress = null)
+    {
+        void Report(string msg) => onProgress?.Invoke(msg);
+
+        var localIp = GetLocalIp();
+        var serverUrl = $"http://{localIp}:5000";
+
+        var zipPath = System.IO.Path.Combine(_updateDir, "SystemWatchAgent-win-x64.zip");
+        var tarPath = System.IO.Path.Combine(_updateDir, "SystemWatchAgent-linux-x64.tar.gz");
+
+        if (osType == "Windows" && !System.IO.File.Exists(zipPath))
+        {
+            if (string.IsNullOrEmpty(_latestAgentDownloadUrl))
+            {
+                MessageBox.Show("No agent release available on GitHub.\n\nPush a version tag (e.g. v1.0.10) to trigger a release build.", "No Release", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+            Report("Downloading Windows agent package from GitHub...");
+            try { await DownloadAgentFromGitHub(); }
+            catch (Exception ex) { MessageBox.Show($"Failed to download agent package:\n{ex.Message}", "Download Failed", MessageBoxButton.OK, MessageBoxImage.Error); return; }
+        }
+        if (osType == "Linux" && !System.IO.File.Exists(tarPath))
+        {
+            if (string.IsNullOrEmpty(_latestAgentDownloadUrlLinux))
+            {
+                MessageBox.Show("No Linux agent release available on GitHub.\n\nMake sure the GitHub Actions workflow builds linux-x64.", "No Release", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+            Report("Downloading Linux agent package from GitHub...");
+            try { await DownloadAgentFromGitHub(); }
+            catch (Exception ex) { MessageBox.Show($"Failed to download agent package:\n{ex.Message}", "Download Failed", MessageBoxButton.OK, MessageBoxImage.Error); return; }
+        }
+
+        try
+        {
+            if (osType == "Windows")
+            {
+                Report("Step 1/7: Checking WinRM...");
+
+                var winrmReady = await Task.Run(() =>
+                {
+                    var checkPsi = new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = "powershell",
+                        Arguments = "-NoProfile -Command \"try { $v = (Get-Item WSMan:\\localhost\\Client\\TrustedHosts -ErrorAction Stop).Value; if ($v -eq '*') { 'READY' } else { 'NEED_TRUSTED' } } catch { $svc = Get-Service WinRM -ErrorAction SilentlyContinue; if ($svc -and $svc.Status -eq 'Running') { 'NEED_TRUSTED' } else { 'NEED_WINRM' } }\"",
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    };
+                    using var checkProc = System.Diagnostics.Process.Start(checkPsi);
+                    if (checkProc == null) return "NEED_WINRM";
+                    var result = checkProc.StandardOutput.ReadToEnd().Trim();
+                    checkProc.WaitForExit(10000);
+                    return result;
+                });
+
+                if (winrmReady != "READY")
+                {
+                    var setupMsg = winrmReady == "NEED_WINRM"
+                        ? "WinRM service is not running on this PC.\n\nSystemWatch needs WinRM to deploy agents remotely.\nThis will start WinRM and allow connections to all hosts.\n\nClick Yes to configure (UAC prompt will appear).\nThis is a one-time setup."
+                        : "WinRM TrustedHosts needs to be configured.\n\nClick Yes to allow connections to all hosts (UAC prompt).\nThis is a one-time setup.";
+
+                    var uacResult = MessageBox.Show(setupMsg, "WinRM Setup Required", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                    if (uacResult != MessageBoxResult.Yes)
+                    {
+                        MessageBox.Show("Deployment cancelled.", "Cancelled", MessageBoxButton.OK, MessageBoxImage.Information);
+                        return;
+                    }
+
+                    Report("Configuring WinRM (admin approval required)...");
+                    var markerFile = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"sw-winrm-{Guid.NewGuid():N}.ok");
+                    var setupScript = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"sw-winrm-setup-{Guid.NewGuid():N}.ps1");
+                    System.IO.File.WriteAllText(setupScript,
+                        $"Start-Service WinRM -ErrorAction SilentlyContinue\n" +
+                        $"Set-Service WinRM -StartupType Automatic -ErrorAction SilentlyContinue\n" +
+                        $"Set-Item WSMan:\\localhost\\Client\\TrustedHosts -Value '*' -Force\n" +
+                        $"'OK' | Out-File '{markerFile}' -NoNewline\n",
+                        System.Text.Encoding.UTF8);
+
+                    var setupOk = await Task.Run(() =>
+                    {
+                        try
+                        {
+                            var elevPsi = new System.Diagnostics.ProcessStartInfo
+                            {
+                                FileName = "powershell",
+                                Arguments = $"-NoProfile -ExecutionPolicy Bypass -File \"{setupScript}\"",
+                                Verb = "runas",
+                                UseShellExecute = true
+                            };
+                            using var elevProc = System.Diagnostics.Process.Start(elevPsi);
+                            if (elevProc == null) return false;
+                            elevProc.WaitForExit(30000);
+                            return System.IO.File.Exists(markerFile);
+                        }
+                        catch { return false; }
+                        finally
+                        {
+                            try { System.IO.File.Delete(setupScript); } catch { }
+                            try { System.IO.File.Delete(markerFile); } catch { }
+                        }
+                    });
+
+                    if (!setupOk)
+                    {
+                        MessageBox.Show("WinRM setup failed or was cancelled.\n\nYou can configure it manually in an admin PowerShell:\n\nStart-Service WinRM\nSet-Item WSMan:\\localhost\\Client\\TrustedHosts -Value '*' -Force", "Setup Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+                        return;
+                    }
+
+                    var verifyOk = await Task.Run(() =>
+                    {
+                        var vPsi = new System.Diagnostics.ProcessStartInfo
+                        {
+                            FileName = "powershell",
+                            Arguments = "-NoProfile -Command \"(Get-Item WSMan:\\localhost\\Client\\TrustedHosts).Value\"",
+                            RedirectStandardOutput = true,
+                            UseShellExecute = false,
+                            CreateNoWindow = true
+                        };
+                        using var vProc = System.Diagnostics.Process.Start(vPsi);
+                        if (vProc == null) return false;
+                        var val = vProc.StandardOutput.ReadToEnd().Trim();
+                        vProc.WaitForExit(10000);
+                        return val == "*";
+                    });
+
+                    if (!verifyOk)
+                    {
+                        MessageBox.Show("WinRM TrustedHosts verification failed.\n\nPlease run in an admin PowerShell:\n\nStart-Service WinRM\nSet-Item WSMan:\\localhost\\Client\\TrustedHosts -Value '*' -Force", "Verification Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+                        return;
+                    }
+
+                    Report("WinRM configured successfully.");
+                }
+
+                Report("Step 2/7: Connecting and checking ports...");
+                var preCheckFile = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"sw-precheck-{Guid.NewGuid():N}.ps1");
+                System.IO.File.WriteAllText(preCheckFile, $@"
+$ErrorActionPreference = 'Stop'
+try {{
+    $secpwd = ConvertTo-SecureString '{cred.Password.Replace("'", "''")}' -AsPlainText -Force
+    $cred = New-Object System.Management.Automation.PSCredential('{cred.Username.Replace("'", "''")}', $secpwd)
+    $session = New-PSSession -ComputerName '{ip}' -Credential $cred -ErrorAction Stop
+    $result = Invoke-Command -Session $session -ErrorAction Stop -ScriptBlock {{
+        $r5000 = Test-NetConnection -ComputerName '{localIp}' -Port 5000 -WarningAction SilentlyContinue
+        $r5001 = Test-NetConnection -ComputerName '{localIp}' -Port 5001 -WarningAction SilentlyContinue
+        return @{{ Port5000 = $r5000.TcpTestSucceeded; Port5001 = $r5001.TcpTestSucceeded }}
+    }}
+    Remove-PSSession $session
+    if ($result.Port5000) {{ Write-Output 'PORT5000:OK' }} else {{ Write-Output 'PORT5000:BLOCKED' }}
+    if ($result.Port5001) {{ Write-Output 'PORT5001:OK' }} else {{ Write-Output 'PORT5001:BLOCKED' }}
+}} catch {{
+    Write-Error $_.Exception.Message
+    exit 1
+}}
+", System.Text.Encoding.UTF8);
+
+                var preCheckResult = await Task.Run(() =>
+                {
+                    var psi2 = new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = "powershell",
+                        Arguments = $"-NoProfile -ExecutionPolicy Bypass -File \"{preCheckFile}\"",
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    };
+                    using var proc2 = System.Diagnostics.Process.Start(psi2);
+                    if (proc2 == null) return (false, "", "");
+                    var out2 = proc2.StandardOutput.ReadToEnd();
+                    var err2 = proc2.StandardError.ReadToEnd();
+                    proc2.WaitForExit(120000);
+                    try { System.IO.File.Delete(preCheckFile); } catch { }
+                    return (proc2.ExitCode == 0, out2.Trim(), err2.Trim());
+                });
+
+                if (!preCheckResult.Item1)
+                {
+                    MessageBox.Show($"Cannot connect to {ip}:\n\n{preCheckResult.Item3}", "Connection Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+                    return;
+                }
+
+                var blockedPorts = new List<string>();
+                bool port5000Blocked = preCheckResult.Item2.Contains("PORT5000:BLOCKED");
+                bool port5001Blocked = preCheckResult.Item2.Contains("PORT5001:BLOCKED");
+                if (port5000Blocked) blockedPorts.Add("5000 (gRPC — agent communication)");
+                if (port5001Blocked) blockedPorts.Add("5001 (file transfer — agent updates)");
+
+                if (blockedPorts.Count > 0)
+                {
+                    var portList = string.Join("\n• ", blockedPorts);
+                    var openResult = MessageBox.Show(
+                        $"Connectivity check from {ip} to manager ({localIp}):\n\nBlocked ports:\n• {portList}\n\nWould you like to open the firewall on the manager PC for {ip}?\n\n(This creates inbound rules allowing only {ip} to reach ports 5000-5001)",
+                        "Ports Blocked — Open Firewall?", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
+
+                    if (openResult == MessageBoxResult.Cancel) return;
+
+                    if (openResult == MessageBoxResult.Yes)
+                    {
+                        Report("Opening firewall ports for target machine...");
+                        var fwScript = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"sw-fw-{Guid.NewGuid():N}.ps1");
+                        var fwCommands = "";
+                        if (port5000Blocked) fwCommands += $"New-NetFirewallRule -DisplayName 'SystemWatch gRPC ({ip})' -Direction Inbound -Protocol TCP -LocalPort 5000 -RemoteAddress '{ip}' -Action Allow -ErrorAction Stop\n";
+                        if (port5001Blocked) fwCommands += $"New-NetFirewallRule -DisplayName 'SystemWatch Files ({ip})' -Direction Inbound -Protocol TCP -LocalPort 5001 -RemoteAddress '{ip}' -Action Allow -ErrorAction Stop\n";
+                        fwCommands += "'OK' | Out-File '" + fwScript.Replace("\\", "\\\\") + ".done'\n";
+                        System.IO.File.WriteAllText(fwScript, fwCommands, System.Text.Encoding.UTF8);
+
+                        var fwPsi = new System.Diagnostics.ProcessStartInfo
+                        {
+                            FileName = "powershell",
+                            Arguments = $"-NoProfile -ExecutionPolicy Bypass -File \"{fwScript}\"",
+                            UseShellExecute = true,
+                            Verb = "runas",
+                            CreateNoWindow = false
+                        };
+                        try
+                        {
+                            var fwProc = System.Diagnostics.Process.Start(fwPsi);
+                            fwProc?.WaitForExit(30000);
+                        }
+                        catch (System.ComponentModel.Win32Exception)
+                        {
+                            MessageBox.Show("UAC was declined. Firewall rules were not created.\n\nYou can manually run in an admin PowerShell:\n\n" +
+                                $"New-NetFirewallRule -DisplayName 'SystemWatch' -Direction Inbound -Protocol TCP -LocalPort 5000,5001 -RemoteAddress '{ip}' -Action Allow",
+                                "Firewall Not Configured", MessageBoxButton.OK, MessageBoxImage.Warning);
+                            return;
+                        }
+
+                        var markerFile = fwScript + ".done";
+                        if (System.IO.File.Exists(markerFile))
+                        {
+                            try { System.IO.File.Delete(markerFile); } catch { }
+                            try { System.IO.File.Delete(fwScript); } catch { }
+
+                            Report("Firewall rules created. Re-checking ports...");
+                            await Task.Delay(2000);
+                            System.IO.File.WriteAllText(preCheckFile, $@"
+$ErrorActionPreference = 'Stop'
+try {{
+    $secpwd = ConvertTo-SecureString '{cred.Password.Replace("'", "''")}' -AsPlainText -Force
+    $cred = New-Object System.Management.Automation.PSCredential('{cred.Username.Replace("'", "''")}', $secpwd)
+    $session = New-PSSession -ComputerName '{ip}' -Credential $cred -ErrorAction Stop
+    $result = Invoke-Command -Session $session -ErrorAction Stop -ScriptBlock {{
+        $r5000 = Test-NetConnection -ComputerName '{localIp}' -Port 5000 -WarningAction SilentlyContinue
+        $r5001 = Test-NetConnection -ComputerName '{localIp}' -Port 5001 -WarningAction SilentlyContinue
+        return @{{ Port5000 = $r5000.TcpTestSucceeded; Port5001 = $r5001.TcpTestSucceeded }}
+    }}
+    Remove-PSSession $session
+    if ($result.Port5000) {{ Write-Output 'PORT5000:OK' }} else {{ Write-Output 'PORT5000:BLOCKED' }}
+    if ($result.Port5001) {{ Write-Output 'PORT5001:OK' }} else {{ Write-Output 'PORT5001:BLOCKED' }}
+}} catch {{
+    Write-Error $_.Exception.Message
+    exit 1
+}}
+", System.Text.Encoding.UTF8);
+                            var reCheck = await Task.Run(() =>
+                            {
+                                var rpsi = new System.Diagnostics.ProcessStartInfo
+                                {
+                                    FileName = "powershell",
+                                    Arguments = $"-NoProfile -ExecutionPolicy Bypass -File \"{preCheckFile}\"",
+                                    RedirectStandardOutput = true, RedirectStandardError = true,
+                                    UseShellExecute = false, CreateNoWindow = true
+                                };
+                                using var rp = System.Diagnostics.Process.Start(rpsi);
+                                if (rp == null) return (false, "");
+                                var ro = rp.StandardOutput.ReadToEnd();
+                                rp.WaitForExit(120000);
+                                try { System.IO.File.Delete(preCheckFile); } catch { }
+                                return (rp.ExitCode == 0, ro.Trim());
+                            });
+
+                            if (reCheck.Item2.Contains("PORT5000:BLOCKED") || reCheck.Item2.Contains("PORT5001:BLOCKED"))
+                            {
+                                var stillBlocked = new List<string>();
+                                if (reCheck.Item2.Contains("PORT5000:BLOCKED")) stillBlocked.Add("5000");
+                                if (reCheck.Item2.Contains("PORT5001:BLOCKED")) stillBlocked.Add("5001");
+                                var continueResult = MessageBox.Show($"Port(s) {string.Join(", ", stillBlocked)} are still blocked after firewall update.\n\nContinue with installation anyway?",
+                                    "Ports Still Blocked", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                                if (continueResult != MessageBoxResult.Yes) return;
+                            }
+                            else
+                            {
+                                Report("Ports now open. Installing agent...");
+                            }
+                        }
+                        else
+                        {
+                            try { System.IO.File.Delete(fwScript); } catch { }
+                            MessageBox.Show("Firewall setup did not complete. Installation cancelled.", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                            return;
+                        }
+                    }
+                    else
+                    {
+                        var skipResult = MessageBox.Show("Ports are blocked. Continue with installation anyway?\n\nThe agent will not be able to connect until the firewall is configured.",
+                            "Continue Without Ports?", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                        if (skipResult != MessageBoxResult.Yes) return;
+                    }
+                }
+                else
+                {
+                    Report("Ports OK. Installing agent...");
+                }
+
+                var scriptFile = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"sw-deploy-{Guid.NewGuid():N}.ps1");
+
+                var scriptContent = $@"
+$ErrorActionPreference = 'Stop'
+try {{
+    Write-Output 'STEP:Connecting to {ip}'
+    $secpwd = ConvertTo-SecureString '{cred.Password.Replace("'", "''")}' -AsPlainText -Force
+    $cred = New-Object System.Management.Automation.PSCredential('{cred.Username.Replace("'", "''")}', $secpwd)
+    $session = New-PSSession -ComputerName '{ip}' -Credential $cred -ErrorAction Stop
+    if (-not $session) {{ throw 'Failed to create remote session to {ip}' }}
+    Write-Output 'STEP:Copying agent package to {ip}'
+    Invoke-Command -Session $session -ErrorAction Stop -ScriptBlock {{
+        New-Item -ItemType Directory -Path 'C:\Temp\SystemWatchInstall' -Force | Out-Null
+    }}
+    Copy-Item -Path '{zipPath.Replace("'", "''")}' -Destination 'C:\Temp\SystemWatchInstall\agent.zip' -ToSession $session -ErrorAction Stop
+    # Verify file arrived
+    $remoteSize = Invoke-Command -Session $session -ErrorAction Stop -ScriptBlock {{
+        (Get-Item 'C:\Temp\SystemWatchInstall\agent.zip' -ErrorAction Stop).Length
+    }}
+    Write-Output ""STEP:Package copied ($remoteSize bytes). Installing agent""
+    $installResult = Invoke-Command -Session $session -ErrorAction Stop -ScriptBlock {{
+        $ErrorActionPreference = 'Stop'
+        $installDir = 'C:\Program Files\SystemWatch Agent'
+        $tempDir = 'C:\Temp\SystemWatchInstall'
+        $zipPath = Join-Path $tempDir 'agent.zip'
+        $svc = Get-Service 'SystemWatch Agent' -ErrorAction SilentlyContinue
+        if ($svc) {{
+            Stop-Service 'SystemWatch Agent' -Force -ErrorAction SilentlyContinue
+            Start-Sleep 2
+        }}
+        $configPath = Join-Path $installDir 'appsettings.json'
+        $hadConfig = Test-Path $configPath
+        if ($hadConfig) {{ Copy-Item $configPath (Join-Path $tempDir 'appsettings.backup.json') -Force }}
+        New-Item -ItemType Directory -Path $installDir -Force | Out-Null
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+        foreach ($entry in $archive.Entries) {{
+            $destPath = Join-Path $installDir $entry.FullName
+            $destDir = [System.IO.Path]::GetDirectoryName($destPath)
+            if (-not (Test-Path $destDir)) {{ New-Item -ItemType Directory -Path $destDir -Force | Out-Null }}
+            if ($entry.Name) {{ [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $destPath, $true) }}
+        }}
+        $archive.Dispose()
+        if (-not (Test-Path (Join-Path $installDir 'SystemWatch.Agent.exe'))) {{
+            throw 'Agent executable not found after extraction'
+        }}
+        $config = @{{
+            Logging = @{{ LogLevel = @{{ Default = 'Information'; 'Microsoft.Hosting.Lifetime' = 'Information' }} }}
+            ServerUrl = '{serverUrl}'
+            ReportIntervalMinutes = '30'
+            HeartbeatIntervalSeconds = '60'
+        }} | ConvertTo-Json -Depth 5
+        Set-Content $configPath $config -Encoding UTF8
+        if (-not $svc) {{
+            New-Service -Name 'SystemWatch Agent' -DisplayName 'SystemWatch Agent' -BinaryPathName (Join-Path $installDir 'SystemWatch.Agent.exe') -StartupType Automatic -Description 'SystemWatch monitoring agent' | Out-Null
+            sc.exe failure 'SystemWatch Agent' reset= 86400 actions= restart/10000/restart/30000/restart/60000 | Out-Null
+        }}
+        Start-Service 'SystemWatch Agent' -ErrorAction Stop
+        Start-Sleep 3
+        $svcCheck = Get-Service 'SystemWatch Agent'
+        if ($svcCheck.Status -ne 'Running') {{ throw ""Service status is $($svcCheck.Status), expected Running"" }}
+        Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue
+        return ""OK: Service running as $($svcCheck.Status)""
+    }}
+    Write-Output ""STEP:Install result: $installResult""
+    Write-Output 'STEP:Deployment complete'
+    Remove-PSSession $session
+}} catch {{
+    Write-Error ""DEPLOY FAILED: $($_.Exception.Message)""
+    Write-Error ""At: $($_.InvocationInfo.PositionMessage)""
+    exit 1
+}}
+";
+                System.IO.File.WriteAllText(scriptFile, scriptContent, System.Text.Encoding.UTF8);
+                var psi = new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "powershell",
+                    Arguments = $"-NoProfile -ExecutionPolicy Bypass -File \"{scriptFile}\"",
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                var deployResult = await Task.Run(() =>
+                {
+                    using var proc = System.Diagnostics.Process.Start(psi);
+                    if (proc == null) return (false, "", "Failed to start PowerShell");
+
+                    var outputLines = new List<string>();
+                    var errorLines = new List<string>();
+                    int stepNum = 1;
+                    proc.OutputDataReceived += (_, e) =>
+                    {
+                        if (e.Data == null) return;
+                        if (e.Data.StartsWith("STEP:"))
+                        {
+                            stepNum++;
+                            Report($"Step {stepNum}/7: {e.Data[5..]}");
+                        }
+                        outputLines.Add(e.Data);
+                    };
+                    proc.ErrorDataReceived += (_, e) => { if (e.Data != null) errorLines.Add(e.Data); };
+                    proc.BeginOutputReadLine();
+                    proc.BeginErrorReadLine();
+                    proc.WaitForExit(300000);
+
+                    var output = string.Join("\n", outputLines);
+                    var error = string.Join("\n", errorLines);
+                    try { System.IO.File.Delete(scriptFile); } catch { }
+                    return (proc.ExitCode == 0, output.Trim(), error.Trim());
+                });
+
+                if (deployResult.Item1)
+                {
+                    Report("Waiting for agent to connect...");
+                    bool connected = false;
+                    for (int i = 0; i < 12; i++)
+                    {
+                        await Task.Delay(5000);
+                        Report($"Waiting for agent to connect... ({(i + 1) * 5}s)");
+                        var machines = _db.GetAllMachines();
+                        if (machines.Any(m => m.IpAddress == ip || m.Hostname.Equals(ip, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            connected = true;
+                            break;
+                        }
+                    }
+                    if (connected)
+                    {
+                        await Dispatcher.InvokeAsync(RefreshMachines);
+                        MessageBox.Show($"Agent deployed and connected successfully to {ip}.", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
+                    }
+                    else
+                    {
+                        await Dispatcher.InvokeAsync(RefreshMachines);
+                        MessageBox.Show($"Agent installed and started on {ip}, but it hasn't connected yet.\n\nService is running — it may take up to 60 seconds for the first heartbeat.", "Info", MessageBoxButton.OK, MessageBoxImage.Information);
+                    }
+                }
+                else
+                    MessageBox.Show($"Deployment failed:\n{deployResult.Item3}\n\n{deployResult.Item2}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            else
+            {
+                Report("Step 1/4: Copying agent package via SCP...");
+                var deployResult = await Task.Run(() =>
+                {
+                    var sshArgs = $"-o StrictHostKeyChecking=no {cred.Username}@{ip}";
+                    var scpResult = RunLocalShell("scp", $"-o StrictHostKeyChecking=no \"{tarPath}\" {cred.Username}@{ip}:/tmp/SystemWatchAgent.tar.gz");
+                    if (!scpResult.success) return (false, "", $"SCP failed: {scpResult.error}");
+
+                    Report("Step 2/4: Extracting and configuring agent...");
+                    var installScript = $"sudo mkdir -p /opt/systemwatch-agent && sudo tar xzf /tmp/SystemWatchAgent.tar.gz -C /opt/systemwatch-agent && sudo bash -c 'cat > /opt/systemwatch-agent/appsettings.json << SWEOF\n{{\"Logging\":{{\"LogLevel\":{{\"Default\":\"Information\"}}}},\"ServerUrl\":\"{serverUrl}\",\"ReportIntervalMinutes\":\"30\",\"HeartbeatIntervalSeconds\":\"60\"}}\nSWEOF' && sudo bash -c 'cat > /etc/systemd/system/systemwatch-agent.service << SWEOF\n[Unit]\nDescription=SystemWatch Agent\nAfter=network.target\n[Service]\nExecStart=/opt/systemwatch-agent/SystemWatch.Agent\nRestart=on-failure\nRestartSec=10\n[Install]\nWantedBy=multi-user.target\nSWEOF' && sudo systemctl daemon-reload && sudo systemctl enable systemwatch-agent && sudo systemctl restart systemwatch-agent && rm /tmp/SystemWatchAgent.tar.gz && echo 'Agent deployed and started successfully'";
+                    Report("Step 3/4: Installing and starting service...");
+                    var sshResult = RunLocalShell("ssh", $"{sshArgs} \"{installScript}\"");
+                    return (sshResult.success, sshResult.output, sshResult.error);
+                });
+
+                if (deployResult.Item1)
+                {
+                    Report("Waiting for agent to connect...");
+                    bool connected = false;
+                    for (int i = 0; i < 12; i++)
+                    {
+                        await Task.Delay(5000);
+                        Report($"Waiting for agent to connect... ({(i + 1) * 5}s)");
+                        var machines = _db.GetAllMachines();
+                        if (machines.Any(m => m.IpAddress == ip || m.Hostname.Equals(ip, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            connected = true;
+                            break;
+                        }
+                    }
+                    if (connected)
+                    {
+                        await Dispatcher.InvokeAsync(RefreshMachines);
+                        MessageBox.Show($"Agent deployed and connected successfully to {ip}.", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
+                    }
+                    else
+                    {
+                        await Dispatcher.InvokeAsync(RefreshMachines);
+                        MessageBox.Show($"Agent installed and started on {ip}, but it hasn't connected yet.\n\nService is running. Possible causes:\n• Firewall blocking port 5000/5001 from {ip} to {localIp}\n• Network routing between subnets", "Warning", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    }
+                }
+                else
+                    MessageBox.Show($"Deployment failed:\n{deployResult.Item3}\n{deployResult.Item2}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Deployment failed: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private static (bool success, string output, string error) RunLocalShell(string command, string arguments)
+    {
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = command, Arguments = arguments,
+                RedirectStandardOutput = true, RedirectStandardError = true,
+                UseShellExecute = false, CreateNoWindow = true
+            };
+            using var proc = System.Diagnostics.Process.Start(psi);
+            if (proc == null) return (false, "", "Failed to start process");
+            var output = proc.StandardOutput.ReadToEnd();
+            var error = proc.StandardError.ReadToEnd();
+            proc.WaitForExit(300000);
+            return (proc.ExitCode == 0, output.Trim(), error.Trim());
+        }
+        catch (Exception ex) { return (false, "", ex.Message); }
     }
 
     // ── OTel versions ──
