@@ -48,6 +48,12 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style TargetType="ToolTip">
+            <Setter Property="Background" Value="#1e2130"/>
+            <Setter Property="BorderBrush" Value="#2a2e3f"/>
+            <Setter Property="Foreground" Value="#e2e8f0"/>
+            <Setter Property="Padding" Value="10,6"/>
+        </Style>
         <Style x:Key="DarkSeparator" TargetType="Separator">
             <Setter Property="Height" Value="1"/>
             <Setter Property="Background" Value="#2a2e3f"/>
@@ -736,6 +742,14 @@
                                                        Text="No third-party updates available. Run 'Refresh All' to scan."
                                                        Foreground="#5a6178" FontSize="13" Margin="20,20" VerticalAlignment="Top"
                                                        Visibility="Collapsed"/>
+                                            <StackPanel x:Name="WingetNotAvailable" Grid.Row="1" VerticalAlignment="Top"
+                                                        Margin="20,20" Visibility="Collapsed">
+                                                <TextBlock Text="winget is not installed on this machine." Foreground="#f59e0b" FontSize="14" FontWeight="SemiBold"/>
+                                                <TextBlock Text="winget (Windows Package Manager) is required for 3rd party app management. It comes pre-installed on Windows 10/11 desktop but not on Windows Server."
+                                                           Foreground="#5a6178" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,12"/>
+                                                <Button Content="Install winget on this machine" Style="{StaticResource PrimaryButton}"
+                                                        Click="InstallWinget_Click" Padding="14,8" FontSize="12" HorizontalAlignment="Left"/>
+                                            </StackPanel>
                                         </Grid>
                                     </Border>
                                 </TabItem>
@@ -967,7 +981,7 @@
                                                     </Style>
                                                 </TextBlock.Style>
                                                 <TextBlock.ToolTip>
-                                                    <ToolTip MaxWidth="600">
+                                                    <ToolTip MaxWidth="600" Background="#1e2130" BorderBrush="#2a2e3f" Padding="12,8">
                                                         <TextBlock Text="{Binding ResultDisplay}" TextWrapping="Wrap" Foreground="#e2e8f0"/>
                                                     </ToolTip>
                                                 </TextBlock.ToolTip>

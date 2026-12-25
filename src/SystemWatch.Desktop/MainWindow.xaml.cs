@@ -471,8 +471,18 @@ public partial class MainWindow : Window
         ThirdPartyCount.Text = machine.ThirdPartyUpdates.Count > 0
             ? $"{machine.ThirdPartyUpdates.Count} updates available"
             : "No updates";
-        ThirdPartyEmpty.Visibility = machine.ThirdPartyUpdates.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        ThirdPartyGrid.Visibility = machine.ThirdPartyUpdates.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (!machine.WingetAvailable && machine.OsType.Contains("Windows", StringComparison.OrdinalIgnoreCase))
+        {
+            WingetNotAvailable.Visibility = Visibility.Visible;
+            ThirdPartyEmpty.Visibility = Visibility.Collapsed;
+            ThirdPartyGrid.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            WingetNotAvailable.Visibility = Visibility.Collapsed;
+            ThirdPartyEmpty.Visibility = machine.ThirdPartyUpdates.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            ThirdPartyGrid.Visibility = machine.ThirdPartyUpdates.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
         ThirdPartySearchBox.Text = "";
 
         var otel = machine.OtelCollector;
@@ -1191,6 +1201,50 @@ echo ""Agent update scheduled. Service will restart in ~10 seconds. Install dir:
             _db.AddCommand(cmd);
         }
         RefreshMachines();
+        RefreshActivityLog();
+    }
+
+    private void InstallWinget_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedMachine == null) return;
+        var confirm = MessageBox.Show(
+            $"Install winget (Windows Package Manager) on {_selectedMachine.Hostname}?\n\nThis will download and install the latest version from GitHub.",
+            "Install winget", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        var script = @"
+$ErrorActionPreference = 'Stop'
+# Download latest winget from GitHub
+$releases = Invoke-RestMethod 'https://api.github.com/repos/microsoft/winget-cli/releases/latest'
+$msixUrl = $releases.assets | Where-Object { $_.name -match '\.msixbundle$' } | Select-Object -First 1 -ExpandProperty browser_download_url
+$licenseUrl = $releases.assets | Where-Object { $_.name -match 'License.*\.xml$' } | Select-Object -First 1 -ExpandProperty browser_download_url
+$vcLibsUrl = 'https://aka.ms/Microsoft.VCLibs.x64.14.00.Desktop.appx'
+$uiXamlUrl = ($releases.assets | Where-Object { $_.name -match 'Microsoft\.UI\.Xaml.*\.appx$' } | Select-Object -First 1 -ExpandProperty browser_download_url)
+$tempDir = Join-Path $env:TEMP 'winget-install'
+New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
+# Download VCLibs dependency
+Invoke-WebRequest -Uri $vcLibsUrl -OutFile (Join-Path $tempDir 'vclibs.appx')
+Add-AppxProvisionedPackage -Online -PackagePath (Join-Path $tempDir 'vclibs.appx') -SkipLicense -ErrorAction SilentlyContinue
+# Download and install winget
+Invoke-WebRequest -Uri $msixUrl -OutFile (Join-Path $tempDir 'winget.msixbundle')
+if ($licenseUrl) { Invoke-WebRequest -Uri $licenseUrl -OutFile (Join-Path $tempDir 'license.xml') }
+$licPath = Join-Path $tempDir 'license.xml'
+if (Test-Path $licPath) {
+    Add-AppxProvisionedPackage -Online -PackagePath (Join-Path $tempDir 'winget.msixbundle') -LicensePath $licPath
+} else {
+    Add-AppxPackage -Path (Join-Path $tempDir 'winget.msixbundle') -ForceApplicationShutdown
+}
+Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue
+Write-Output 'winget installed successfully'
+";
+        var cmd = new PendingCommand
+        {
+            AgentId = _selectedMachine.AgentId,
+            CommandType = "run_powershell",
+            Payload = System.Text.Json.JsonSerializer.Serialize(new { script }),
+            TargetHostname = _selectedMachine.Hostname
+        };
+        _db.AddCommand(cmd);
         RefreshActivityLog();
     }
 

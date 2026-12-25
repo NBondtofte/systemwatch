@@ -124,6 +124,7 @@ public class AgentHubService : AgentHub.AgentHubBase
         }).ToList();
 
         _db.ReplaceThirdPartyUpdates(request.AgentId, updates);
+        _db.SetWingetAvailable(request.AgentId, request.WingetAvailable);
         _db.UpdateLastSeen(request.AgentId);
 
         return Task.FromResult(new ReportResponse { Success = true, Message = $"Received {updates.Count} third-party updates" });

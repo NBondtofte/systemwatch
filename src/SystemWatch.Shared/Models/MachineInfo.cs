@@ -15,6 +15,7 @@ public class MachineInfo
     public List<SoftwareInfo> InstalledSoftware { get; set; } = new();
     public List<UpdateInfo> AvailableUpdates { get; set; } = new();
     public List<ThirdPartyUpdateInfo> ThirdPartyUpdates { get; set; } = new();
+    public bool WingetAvailable { get; set; }
     public OtelCollectorInfo? OtelCollector { get; set; }
 
     public int InstalledCount => InstalledSoftware.Count;

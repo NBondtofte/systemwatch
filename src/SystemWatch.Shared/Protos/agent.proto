@@ -86,6 +86,7 @@ message ReportResponse {
 message ThirdPartyUpdateReport {
   string agent_id = 1;
   repeated ThirdPartyUpdate updates = 2;
+  bool winget_available = 3;
 }
 
 message ThirdPartyUpdate {

@@ -106,6 +106,14 @@ public class SystemWatchDb
         }
         catch { }
 
+        try
+        {
+            var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE Machines ADD COLUMN WingetAvailable INTEGER NOT NULL DEFAULT 0";
+            alter.ExecuteNonQuery();
+        }
+        catch { }
+
         var createSettings = conn.CreateCommand();
         createSettings.CommandText = """
             CREATE TABLE IF NOT EXISTS Settings (
@@ -232,7 +240,7 @@ public class SystemWatchDb
         using var conn = new SqliteConnection(_connectionString);
         conn.Open();
         var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT AgentId, Hostname, OsType, OsVersion, IpAddress, AgentVersion, LastSeen, RebootPending FROM Machines";
+        cmd.CommandText = "SELECT AgentId, Hostname, OsType, OsVersion, IpAddress, AgentVersion, LastSeen, RebootPending, WingetAvailable FROM Machines";
 
         var machines = new List<MachineInfo>();
         using var reader = cmd.ExecuteReader();
@@ -247,7 +255,8 @@ public class SystemWatchDb
                 IpAddress = reader.IsDBNull(4) ? "" : reader.GetString(4),
                 AgentVersion = reader.IsDBNull(5) ? "" : reader.GetString(5),
                 LastSeen = DateTime.Parse(reader.GetString(6)),
-                RebootPending = !reader.IsDBNull(7) && reader.GetInt32(7) == 1
+                RebootPending = !reader.IsDBNull(7) && reader.GetInt32(7) == 1,
+                WingetAvailable = reader.FieldCount > 8 && !reader.IsDBNull(8) && reader.GetInt32(8) == 1
             };
             var timeSinceLastSeen = DateTime.UtcNow - machine.LastSeen;
             machine.Status = timeSinceLastSeen.TotalMinutes < 5 ? MachineStatus.Online : MachineStatus.Offline;
@@ -358,6 +367,17 @@ public class SystemWatchDb
             });
         }
         return list;
+    }
+
+    public void SetWingetAvailable(string agentId, bool available)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE Machines SET WingetAvailable = $val WHERE AgentId = $id";
+        cmd.Parameters.AddWithValue("$val", available ? 1 : 0);
+        cmd.Parameters.AddWithValue("$id", agentId);
+        cmd.ExecuteNonQuery();
     }
 
     public void ReplaceThirdPartyUpdates(string agentId, List<ThirdPartyUpdateInfo> updates)

@@ -160,7 +160,7 @@ public class Worker : BackgroundService
         try
         {
             var thirdParty = ThirdPartyUpdateScanner.GetAvailableUpdates();
-            var tpReport = new ThirdPartyUpdateReport { AgentId = _agentId };
+            var tpReport = new ThirdPartyUpdateReport { AgentId = _agentId, WingetAvailable = ThirdPartyUpdateScanner.IsWingetAvailable() };
             foreach (var tp in thirdParty)
             {
                 tpReport.Updates.Add(new ThirdPartyUpdate

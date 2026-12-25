@@ -6,6 +6,25 @@ namespace SystemWatch.Agent.Services;
 
 public static class ThirdPartyUpdateScanner
 {
+    public static bool IsWingetAvailable()
+    {
+        if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return false;
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = "winget", Arguments = "--version",
+                RedirectStandardOutput = true, RedirectStandardError = true,
+                UseShellExecute = false, CreateNoWindow = true
+            };
+            using var proc = Process.Start(psi);
+            if (proc == null) return false;
+            proc.WaitForExit(5000);
+            return proc.ExitCode == 0;
+        }
+        catch { return false; }
+    }
+
     public static List<ThirdPartyUpdateInfo> GetAvailableUpdates()
     {
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))

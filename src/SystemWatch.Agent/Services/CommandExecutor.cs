@@ -541,7 +541,54 @@ rm -f /tmp/agent-update.tar.gz /tmp/appsettings.backup.json
             return (false, "", "app_id required");
 
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-            return RunShell("winget", $"upgrade --id \"{appId}\" --accept-package-agreements --accept-source-agreements --silent");
+        {
+            var logPath = Path.Combine(Path.GetTempPath(), "sw_winget_update.log");
+            var scriptPath = Path.Combine(Path.GetTempPath(), "sw_winget_update.ps1");
+            var scriptContent = $@"
+$log = '{logPath.Replace("'", "''")}'
+try {{
+    # Find winget path - SYSTEM doesn't have it in PATH
+    $wingetPath = Get-ChildItem 'C:\Program Files\WindowsApps\Microsoft.DesktopAppInstaller_*_x64__8wekyb3d8bbwe\winget.exe' -ErrorAction SilentlyContinue | Select-Object -Last 1 -ExpandProperty FullName
+    if (-not $wingetPath) {{ $wingetPath = (Get-Command winget -ErrorAction SilentlyContinue).Source }}
+    if (-not $wingetPath) {{ Set-Content $log 'ERROR: winget not found'; exit 1 }}
+    $result = & $wingetPath upgrade --id '{appId.Replace("'", "''")}' --accept-package-agreements --accept-source-agreements --silent --force 2>&1 | Out-String
+    Set-Content $log $result.Trim()
+    if ($LASTEXITCODE -ne 0) {{ exit 1 }}
+}} catch {{
+    Set-Content $log ""ERROR: $($_.Exception.Message)""
+    exit 1
+}}
+";
+            File.WriteAllText(scriptPath, scriptContent);
+            if (File.Exists(logPath)) File.Delete(logPath);
+
+            var taskName = "SystemWatchWingetUpdate";
+            var startTime = DateTime.Now.AddMinutes(1).ToString("HH:mm");
+            var createTask = RunShell("schtasks", $"/Create /TN \"{taskName}\" /TR \"powershell -NoProfile -ExecutionPolicy Bypass -File \\\"{scriptPath}\\\"\" /SC ONCE /ST {startTime} /RU SYSTEM /F");
+
+            if (createTask.success)
+            {
+                var runTask = RunShell("schtasks", $"/Run /TN \"{taskName}\"");
+                if (runTask.success)
+                {
+                    for (int wait = 0; wait < 120; wait++)
+                    {
+                        System.Threading.Thread.Sleep(5000);
+                        if (File.Exists(logPath) && new FileInfo(logPath).Length > 0)
+                            break;
+                    }
+                    RunShell("schtasks", $"/Delete /TN \"{taskName}\" /F");
+                    var result = File.Exists(logPath) ? File.ReadAllText(logPath).Trim() : "No output";
+                    try { File.Delete(scriptPath); File.Delete(logPath); } catch { }
+                    var failed = result.Contains("ERROR:") || result.Contains("failed");
+                    return (!failed, result, failed ? result : "");
+                }
+                RunShell("schtasks", $"/Delete /TN \"{taskName}\" /F");
+            }
+
+            try { File.Delete(scriptPath); File.Delete(logPath); } catch { }
+            return (false, "", "Failed to create scheduled task. Agent must run as a Windows Service (SYSTEM) to install updates without UAC prompts.");
+        }
 
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
         {
