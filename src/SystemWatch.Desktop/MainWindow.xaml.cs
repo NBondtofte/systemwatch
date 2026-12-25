@@ -291,11 +291,13 @@ public partial class MainWindow : Window
         DashPatchGrid.ItemsSource = _allPatchSummary;
         DashPatchCount.Text = $"Showing {_allPatchSummary.Count} patches across {total} devices";
 
-        // Compliance donut
-        var compPct = total > 0 ? (patchedDevices * 100 / total) : 0;
+        // Compliance donut — percentage of patches installed across all machines
+        var compPct = (totalInstalled + totalMissing) > 0
+            ? (int)Math.Round(totalInstalled * 100.0 / (totalInstalled + totalMissing))
+            : 100;
         CompliancePct.Text = $"{compPct}%";
-        CompliancePatched.Text = $"{patchedDevices} Patched";
-        ComplianceUnpatched.Text = $"{total - patchedDevices} Unpatched";
+        CompliancePatched.Text = $"{totalInstalled} Installed";
+        ComplianceUnpatched.Text = $"{totalMissing} Missing";
         DrawDonut(ComplianceChart, compPct / 100.0,
             "#22c55e", "#f59e0b");
 

@@ -66,8 +66,11 @@ public class UpdateInfo
     public string Title { get; set; } = string.Empty;
     public string Severity { get; set; } = string.Empty;
     public string KbArticle { get; set; } = string.Empty;
+    public string InstallState { get; set; } = "Missing";
     public bool IsSelected { get; set; }
-    public string PatchStatusDisplay => "\u2718  Patch missing";
+    public string PatchStatusDisplay => InstallState == "PendingReboot"
+        ? "\u21bb  Pending Reboot"
+        : "\u2718  Patch missing";
 }
 
 public class ThirdPartyUpdateInfo
@@ -130,8 +133,35 @@ public class PendingCommand
             ? (!string.IsNullOrEmpty(Error) ? Error : !string.IsNullOrEmpty(Output) ? Output : "Unknown error")
         : Status == CommandStatus.Completed ? (Output ?? "OK")
         : Status == CommandStatus.Pending ? "Waiting for agent..."
-        : Status == CommandStatus.Running ? "In progress..."
+        : Status == CommandStatus.Running ? (ProgressPct >= 0 ? $"{ProgressPct}% — {ProgressText}" : (!string.IsNullOrEmpty(Output) ? ProgressText : "In progress..."))
         : "";
+    public int ProgressPct
+    {
+        get
+        {
+            if (Status != CommandStatus.Running || string.IsNullOrEmpty(Output))
+                return -1;
+            var match = System.Text.RegularExpressions.Regex.Match(Output, @"\[(\d+)%\]");
+            if (match.Success && int.TryParse(match.Groups[1].Value, out var pct))
+                return pct;
+            if (Output.Contains("Restarting"))
+                return -1;
+            return -1;
+        }
+    }
+    public string ProgressText
+    {
+        get
+        {
+            if (string.IsNullOrEmpty(Output)) return "In progress...";
+            var text = Output;
+            var match = System.Text.RegularExpressions.Regex.Match(text, @"\[\d+%\]\s*(.*)");
+            if (match.Success)
+                return match.Groups[1].Value.Split('\r', '\n')[0].Trim();
+            return text.Split('\r', '\n')[0].Trim();
+        }
+    }
+    public bool IsIndeterminate => ProgressPct < 0 && Status == CommandStatus.Running;
     public string StatusIcon => Status switch
     {
         CommandStatus.Completed => "\u2714",

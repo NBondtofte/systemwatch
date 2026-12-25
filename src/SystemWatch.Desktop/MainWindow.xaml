@@ -666,11 +666,25 @@
                                                             <Style TargetType="CheckBox"><Setter Property="HorizontalAlignment" Value="Center"/></Style>
                                                         </DataGridCheckBoxColumn.ElementStyle>
                                                     </DataGridCheckBoxColumn>
-                                                    <DataGridTextColumn Header="PATCH STATUS" Binding="{Binding PatchStatusDisplay}" Width="110" IsReadOnly="True">
-                                                        <DataGridTextColumn.ElementStyle>
-                                                            <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#ef4444"/></Style>
-                                                        </DataGridTextColumn.ElementStyle>
-                                                    </DataGridTextColumn>
+                                                    <DataGridTemplateColumn Header="PATCH STATUS" Width="130" IsReadOnly="True">
+                                                        <DataGridTemplateColumn.CellTemplate>
+                                                            <DataTemplate>
+                                                                <TextBlock Text="{Binding PatchStatusDisplay}">
+                                                                    <TextBlock.Style>
+                                                                        <Style TargetType="TextBlock">
+                                                                            <Setter Property="Foreground" Value="#ef4444"/>
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding InstallState}" Value="PendingReboot">
+                                                                                    <Setter Property="Foreground" Value="#f59e0b"/>
+                                                                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </TextBlock.Style>
+                                                                </TextBlock>
+                                                            </DataTemplate>
+                                                        </DataGridTemplateColumn.CellTemplate>
+                                                    </DataGridTemplateColumn>
                                                     <DataGridTextColumn Header="TITLE" Binding="{Binding Title}" Width="*" IsReadOnly="True"/>
                                                     <DataGridTextColumn Header="KB" Binding="{Binding KbArticle}" Width="110" IsReadOnly="True">
                                                         <DataGridTextColumn.ElementStyle>
@@ -909,16 +923,56 @@
                             <DataGridTemplateColumn Header="RESULT" Width="*">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding ResultDisplay}" Foreground="#8b92a5" FontSize="11"
-                                                   TextTrimming="CharacterEllipsis" Cursor="Hand"
-                                                   MouseLeftButtonDown="ActivityResult_Click"
-                                                   Tag="{Binding}">
-                                            <TextBlock.ToolTip>
-                                                <ToolTip MaxWidth="600">
-                                                    <TextBlock Text="{Binding ResultDisplay}" TextWrapping="Wrap" Foreground="#e2e8f0"/>
-                                                </ToolTip>
-                                            </TextBlock.ToolTip>
-                                        </TextBlock>
+                                        <Grid>
+                                            <!-- Progress bar for Running/Pending commands -->
+                                            <StackPanel Orientation="Vertical" VerticalAlignment="Center">
+                                                <StackPanel.Style>
+                                                    <Style TargetType="StackPanel">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding StatusDisplay}" Value="Running">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding StatusDisplay}" Value="Pending">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </StackPanel.Style>
+                                                <TextBlock Text="{Binding ResultDisplay}" Foreground="#6b9fff" FontSize="10" Margin="0,0,0,2"
+                                                           TextTrimming="CharacterEllipsis"/>
+                                                <ProgressBar Height="6" Margin="0,0,16,0"
+                                                             Background="#1e2130" Foreground="#3b82f6"
+                                                             BorderThickness="0"
+                                                             Minimum="0" Maximum="100"
+                                                             Value="{Binding ProgressPct, Mode=OneWay}"
+                                                             IsIndeterminate="{Binding IsIndeterminate, Mode=OneWay}"/>
+                                            </StackPanel>
+                                            <!-- Normal result for completed/failed -->
+                                            <TextBlock Text="{Binding ResultDisplay}" Foreground="#8b92a5" FontSize="11"
+                                                       TextTrimming="CharacterEllipsis" Cursor="Hand"
+                                                       MouseLeftButtonDown="ActivityResult_Click"
+                                                       Tag="{Binding}">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding StatusDisplay}" Value="Running">
+                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding StatusDisplay}" Value="Pending">
+                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                                <TextBlock.ToolTip>
+                                                    <ToolTip MaxWidth="600">
+                                                        <TextBlock Text="{Binding ResultDisplay}" TextWrapping="Wrap" Foreground="#e2e8f0"/>
+                                                    </ToolTip>
+                                                </TextBlock.ToolTip>
+                                            </TextBlock>
+                                        </Grid>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>

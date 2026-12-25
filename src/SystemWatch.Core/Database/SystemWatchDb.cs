@@ -47,6 +47,7 @@ public class SystemWatchDb
                 Title TEXT,
                 Severity TEXT,
                 KbArticle TEXT,
+                InstallState TEXT DEFAULT 'Missing',
                 FOREIGN KEY (AgentId) REFERENCES Machines(AgentId)
             );
 
@@ -93,6 +94,14 @@ public class SystemWatchDb
         {
             var alter = conn.CreateCommand();
             alter.CommandText = "ALTER TABLE Machines ADD COLUMN RebootPending INTEGER NOT NULL DEFAULT 0";
+            alter.ExecuteNonQuery();
+        }
+        catch { }
+
+        try
+        {
+            var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE OsUpdates ADD COLUMN InstallState TEXT DEFAULT 'Missing'";
             alter.ExecuteNonQuery();
         }
         catch { }
@@ -185,6 +194,15 @@ public class SystemWatchDb
         cmd.Parameters.AddWithValue("$reboot", rebootPending ? 1 : 0);
         cmd.Parameters.AddWithValue("$id", agentId);
         cmd.ExecuteNonQuery();
+
+        // Complete any running restart/shutdown commands for this agent
+        var completeCmd = conn.CreateCommand();
+        completeCmd.CommandText = """
+            UPDATE Commands SET Status = 'Completed', Output = 'Machine restarted successfully'
+            WHERE AgentId = $id AND Status = 'Running' AND CommandType IN ('restart_machine', 'shutdown_machine')
+            """;
+        completeCmd.Parameters.AddWithValue("$id", agentId);
+        completeCmd.ExecuteNonQuery();
     }
 
     public MachineInfo? GetMachineByHostname(string hostname)
@@ -304,14 +322,15 @@ public class SystemWatchDb
         {
             var cmd = conn.CreateCommand();
             cmd.CommandText = """
-                INSERT INTO OsUpdates (AgentId, UpdateId, Title, Severity, KbArticle)
-                VALUES ($id, $uid, $title, $sev, $kb)
+                INSERT INTO OsUpdates (AgentId, UpdateId, Title, Severity, KbArticle, InstallState)
+                VALUES ($id, $uid, $title, $sev, $kb, $state)
                 """;
             cmd.Parameters.AddWithValue("$id", agentId);
             cmd.Parameters.AddWithValue("$uid", u.UpdateId);
             cmd.Parameters.AddWithValue("$title", u.Title);
             cmd.Parameters.AddWithValue("$sev", u.Severity);
             cmd.Parameters.AddWithValue("$kb", u.KbArticle);
+            cmd.Parameters.AddWithValue("$state", u.InstallState);
             cmd.ExecuteNonQuery();
         }
         tx.Commit();
@@ -322,7 +341,7 @@ public class SystemWatchDb
         using var conn = new SqliteConnection(_connectionString);
         conn.Open();
         var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT UpdateId, Title, Severity, KbArticle FROM OsUpdates WHERE AgentId = $id";
+        cmd.CommandText = "SELECT UpdateId, Title, Severity, KbArticle, InstallState FROM OsUpdates WHERE AgentId = $id";
         cmd.Parameters.AddWithValue("$id", agentId);
 
         var list = new List<UpdateInfo>();
@@ -334,7 +353,8 @@ public class SystemWatchDb
                 UpdateId = reader.GetString(0),
                 Title = reader.IsDBNull(1) ? "" : reader.GetString(1),
                 Severity = reader.IsDBNull(2) ? "" : reader.GetString(2),
-                KbArticle = reader.IsDBNull(3) ? "" : reader.GetString(3)
+                KbArticle = reader.IsDBNull(3) ? "" : reader.GetString(3),
+                InstallState = reader.IsDBNull(4) ? "Missing" : reader.GetString(4)
             });
         }
         return list;
@@ -517,6 +537,30 @@ public class SystemWatchDb
     {
         using var conn = new SqliteConnection(_connectionString);
         conn.Open();
+
+        // For restart/shutdown: keep as Running until machine comes back online
+        if (success)
+        {
+            var typeCmd = conn.CreateCommand();
+            typeCmd.CommandText = "SELECT CommandType FROM Commands WHERE CommandId = $cid";
+            typeCmd.Parameters.AddWithValue("$cid", commandId);
+            var cmdType = typeCmd.ExecuteScalar()?.ToString() ?? "";
+            if (cmdType is "restart_machine" or "shutdown_machine")
+            {
+                var updateCmd = conn.CreateCommand();
+                updateCmd.CommandText = """
+                    UPDATE Commands SET Status = 'Running', Output = $output
+                    WHERE CommandId = $cid
+                    """;
+                updateCmd.Parameters.AddWithValue("$output", cmdType == "restart_machine"
+                    ? "Restarting... waiting for machine to come back online"
+                    : "Shutting down...");
+                updateCmd.Parameters.AddWithValue("$cid", commandId);
+                updateCmd.ExecuteNonQuery();
+                return;
+            }
+        }
+
         var cmd = conn.CreateCommand();
         cmd.CommandText = """
             UPDATE Commands SET Status = $status, Output = $output, Error = $error

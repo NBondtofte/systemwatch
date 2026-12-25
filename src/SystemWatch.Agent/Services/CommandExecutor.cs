@@ -85,9 +85,9 @@ Write-Output ""Installed $($Results.Updates.Count) updates. Result: $($InstallRe
             var scriptContent = $@"
 $ErrorActionPreference = 'Stop'
 $log = '{logPath.Replace("'", "''")}'
-function Log($msg) {{ Add-Content -Path $log -Value $msg }}
+function Log($msg) {{ Set-Content -Path $log -Value $msg }}
 try {{
-    Log 'Starting update installation...'
+    Log '[10%] Searching for updates...'
     $Session = New-Object -ComObject Microsoft.Update.Session
     $Searcher = $Session.CreateUpdateSearcher()
     $Results = $Searcher.Search('IsInstalled=0')
@@ -100,35 +100,46 @@ try {{
         }}
     }}
     if ($ToInstall.Count -eq 0) {{ Log 'No matching updates found'; exit 1 }}
-    Log ""Downloading $($ToInstall.Count) update(s)...""
+    $total = $ToInstall.Count
+    Log ""[20%] Downloading $total update(s)...""
     $Downloader = $Session.CreateUpdateDownloader()
     $Downloader.Updates = $ToInstall
     $dlResult = $Downloader.Download()
-    Log 'Download complete. Installing...'
-    $Installer = New-Object -ComObject Microsoft.Update.Installer
-    $Installer.Updates = $ToInstall
-    $Installer.IsForced = $true
-    $Installer.ForceQuiet = $true
-    $InstallResult = $Installer.Install()
-    $rc = $InstallResult.ResultCode
-    $rcText = switch($rc) {{ 2 {{'Succeeded'}} 3 {{'Succeeded with errors'}} 4 {{'Failed'}} 5 {{'Aborted'}} default {{'Unknown'}} }}
-    Log ""Installed $($ToInstall.Count) update(s). Result: $rcText ($rc)""
-    for ($i = 0; $i -lt $ToInstall.Count; $i++) {{
-        $ur = $InstallResult.GetUpdateResult($i)
+    Log ""[50%] Download complete. Installing $total update(s)...""
+    # Install one by one for per-update progress
+    $allResults = @()
+    $anyFailed = $false
+    $rebootNeeded = $false
+    for ($i = 0; $i -lt $total; $i++) {{
+        $pct = 50 + [math]::Floor(($i / $total) * 45)
+        $name = $ToInstall.Item($i).Title
+        if ($name.Length -gt 60) {{ $name = $name.Substring(0, 57) + '...' }}
+        Log ""[$pct%] Installing ($($i+1)/$total): $name""
+        $single = New-Object -ComObject Microsoft.Update.UpdateColl
+        $single.Add($ToInstall.Item($i)) | Out-Null
+        $Installer = New-Object -ComObject Microsoft.Update.Installer
+        $Installer.Updates = $single
+        $Installer.IsForced = $true
+        $Installer.ForceQuiet = $true
+        $singleResult = $Installer.Install()
+        $ur = $singleResult.GetUpdateResult(0)
         $urc = $ur.ResultCode
-        $urcText = switch($urc) {{ 0 {{'Not started'}} 1 {{'In progress'}} 2 {{'Succeeded'}} 3 {{'Succeeded with errors'}} 4 {{'Failed'}} 5 {{'Aborted'}} default {{""Unknown ($urc)""}} }}
-        Log ""  $($ToInstall.Item($i).Title): $urcText (HResult: 0x$($ur.HResult.ToString('X8')))""
+        $urcText = switch($urc) {{ 2 {{'Succeeded'}} 3 {{'Succeeded with errors'}} 4 {{'Failed'}} 5 {{'Aborted'}} default {{""Unknown ($urc)""}} }}
+        $allResults += ""  $($ToInstall.Item($i).Title): $urcText (HResult: 0x$($ur.HResult.ToString('X8')))""
+        if ($urc -eq 4 -or $urc -eq 5) {{ $anyFailed = $true }}
+        if ($singleResult.RebootRequired) {{ $rebootNeeded = $true }}
     }}
-    if ($InstallResult.RebootRequired) {{ Log '*** REBOOT REQUIRED to complete installation ***' }}
+    $finalStatus = if ($anyFailed) {{ 'Failed' }} else {{ 'Succeeded' }}
+    $resultLines = ""Installed $total update(s). Result: $finalStatus`r`n"" + ($allResults -join ""`r`n"")
+    if ($rebootNeeded) {{ $resultLines += ""`r`n*** REBOOT REQUIRED to complete installation ***"" }}
     $rebootPending = $false
     if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') {{ $rebootPending = $true }}
     if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') {{ $rebootPending = $true }}
-    if ($rebootPending -and -not $InstallResult.RebootRequired) {{ Log 'Note: System has a pending reboot from a previous operation' }}
-    if ($rc -ne 2 -and $rc -ne 3) {{ exit 1 }}
+    if ($rebootPending -and -not $rebootNeeded) {{ $resultLines += ""`r`nNote: System has a pending reboot from a previous operation"" }}
+    Log ""[100%] $resultLines""
+    if ($anyFailed) {{ exit 1 }}
 }} catch {{
-    Log ""ERROR: $($_.Exception.Message)""
-    Log ""Type: $($_.Exception.GetType().FullName)""
-    if ($_.Exception.HResult) {{ Log ""HResult: 0x$($_.Exception.HResult.ToString('X8'))"" }}
+    Log ""ERROR: $($_.Exception.Message) | Type: $($_.Exception.GetType().FullName)""
     exit 1
 }}
 ";
@@ -151,25 +162,24 @@ try {{
                 }
                 else
                 {
-                    // Wait up to 60 minutes for cumulative updates
                     string lastProgress = "";
                     for (int wait = 0; wait < 720; wait++)
                     {
                         System.Threading.Thread.Sleep(5000);
                         if (File.Exists(logPath) && new FileInfo(logPath).Length > 0)
                         {
-                            var logContent = File.ReadAllText(logPath);
+                            var logContent = File.ReadAllText(logPath).Trim();
                             if (logContent != lastProgress && onProgress != null)
                             {
                                 lastProgress = logContent;
-                                onProgress(logContent.Trim());
+                                onProgress(logContent);
                             }
-                            if (logContent.Contains("Result:") || logContent.Contains("ERROR:"))
+                            if (logContent.Contains("Result:") || logContent.Contains("ERROR:") || logContent.Contains("[100%]"))
                                 break;
                         }
                         else if (onProgress != null && wait % 6 == 0)
                         {
-                            onProgress($"Waiting for install task to start... ({wait * 5}s)");
+                            onProgress($"[5%] Waiting for install task to start... ({wait * 5}s)");
                         }
                     }
 
@@ -177,6 +187,9 @@ try {{
 
                     var result = File.Exists(logPath) ? File.ReadAllText(logPath).Trim() : "No output from install task";
                     try { File.Delete(scriptPath); File.Delete(logPath); } catch { }
+
+                    if (result.Contains("Result: Succeeded") || result.Contains("REBOOT REQUIRED"))
+                        OsUpdateScanner.SaveInstalledUpdateIds(updateIds);
 
                     var failed = result.Contains("Result: Failed") || result.Contains("ERROR:");
                     return (!failed, result, failed ? result : "");
@@ -188,6 +201,9 @@ try {{
             var logOutput = File.Exists(logPath) ? File.ReadAllText(logPath).Trim() : "";
             var output = !string.IsNullOrEmpty(logOutput) ? logOutput : directResult.output;
             try { File.Delete(scriptPath); File.Delete(logPath); } catch { }
+
+            if (output.Contains("Result: Succeeded") || output.Contains("REBOOT REQUIRED"))
+                OsUpdateScanner.SaveInstalledUpdateIds(updateIds);
 
             var directFailed = output.Contains("Result: Failed") || output.Contains("ERROR:") || !directResult.success;
             return (!directFailed, output, directFailed ? output : "");

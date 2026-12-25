@@ -66,6 +66,7 @@ message OsUpdate {
   string title = 2;
   string severity = 3;
   string kb_article = 4;
+  string install_state = 5;
 }
 
 message OtelCollectorReport {

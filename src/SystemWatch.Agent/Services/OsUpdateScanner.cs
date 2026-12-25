@@ -36,9 +36,37 @@ public static class OsUpdateScanner
         return new List<UpdateInfo>();
     }
 
+    private static readonly string PendingRebootFile = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+        "SystemWatch", "pending-reboot-updates.txt");
+
+    public static void SaveInstalledUpdateIds(IEnumerable<string> updateIds)
+    {
+        var dir = Path.GetDirectoryName(PendingRebootFile)!;
+        Directory.CreateDirectory(dir);
+        var existing = new HashSet<string>();
+        if (File.Exists(PendingRebootFile))
+            existing = new HashSet<string>(File.ReadAllLines(PendingRebootFile).Where(l => !string.IsNullOrWhiteSpace(l)));
+        foreach (var id in updateIds) existing.Add(id);
+        File.WriteAllLines(PendingRebootFile, existing);
+    }
+
+    public static void ClearPendingRebootFile()
+    {
+        if (File.Exists(PendingRebootFile))
+            File.Delete(PendingRebootFile);
+    }
+
+    private static HashSet<string> GetPendingRebootUpdateIds()
+    {
+        if (!File.Exists(PendingRebootFile)) return new HashSet<string>();
+        return new HashSet<string>(File.ReadAllLines(PendingRebootFile).Where(l => !string.IsNullOrWhiteSpace(l)));
+    }
+
     private static List<UpdateInfo> GetWindowsUpdates()
     {
         var updates = new List<UpdateInfo>();
+        var pendingRebootIds = GetPendingRebootUpdateIds();
         try
         {
             var script = @"
@@ -57,12 +85,14 @@ foreach ($Update in $Results.Updates) {
                 var parts = line.Split('\t');
                 if (parts.Length >= 2)
                 {
+                    var updateId = parts[0];
                     updates.Add(new UpdateInfo
                     {
-                        UpdateId = parts[0],
+                        UpdateId = updateId,
                         Title = parts[1],
                         Severity = parts.Length > 2 ? parts[2] : "Unspecified",
-                        KbArticle = parts.Length > 3 ? parts[3].Trim() : ""
+                        KbArticle = parts.Length > 3 ? parts[3].Trim() : "",
+                        InstallState = pendingRebootIds.Contains(updateId) ? "PendingReboot" : "Missing"
                     });
                 }
             }

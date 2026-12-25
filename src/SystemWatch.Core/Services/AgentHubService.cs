@@ -87,7 +87,8 @@ public class AgentHubService : AgentHub.AgentHubBase
             UpdateId = u.UpdateId,
             Title = u.Title,
             Severity = u.Severity,
-            KbArticle = u.KbArticle
+            KbArticle = u.KbArticle,
+            InstallState = string.IsNullOrEmpty(u.InstallState) ? "Missing" : u.InstallState
         }).ToList();
 
         _db.ReplaceOsUpdates(request.AgentId, updates);

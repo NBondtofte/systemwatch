@@ -1,12 +1,12 @@
 [Setup]
 AppName=SystemWatch Agent
-AppVersion=1.0.7
+AppVersion=1.0.8
 AppPublisher=SystemWatch
 DefaultDirName={autopf}\SystemWatch Agent
 DefaultGroupName=SystemWatch Agent
 UninstallDisplayIcon={app}\SystemWatch.Agent.exe
 OutputDir=..\publish\installer
-OutputBaseFilename=SystemWatchAgent-Setup-1.0.7
+OutputBaseFilename=SystemWatchAgent-Setup-1.0.8
 Compression=lzma2
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible

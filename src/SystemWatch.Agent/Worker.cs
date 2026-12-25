@@ -32,6 +32,9 @@ public class Worker : BackgroundService
 
         await Register(stoppingToken);
 
+        if (!CheckRebootPending())
+            OsUpdateScanner.ClearPendingRebootFile();
+
         var reportInterval = TimeSpan.FromMinutes(int.Parse(_config["ReportIntervalMinutes"] ?? "30"));
         var heartbeatInterval = TimeSpan.FromSeconds(int.Parse(_config["HeartbeatIntervalSeconds"] ?? "60"));
         var lastReport = DateTime.MinValue;
@@ -144,7 +147,8 @@ public class Worker : BackgroundService
                     UpdateId = u.UpdateId,
                     Title = u.Title,
                     Severity = u.Severity,
-                    KbArticle = u.KbArticle
+                    KbArticle = u.KbArticle,
+                    InstallState = u.InstallState
                 });
             }
             await _client!.ReportOsInfoAsync(osReport, cancellationToken: ct);
