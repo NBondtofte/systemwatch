@@ -333,15 +333,28 @@ public class Worker : BackgroundService
         }
     }
 
-    private static string GetLocalIp()
+    private string GetLocalIp()
     {
         try
         {
-            var host = System.Net.Dns.GetHostEntry(System.Net.Dns.GetHostName());
-            foreach (var ip in host.AddressList)
+            var serverUri = new Uri(_serverUrl);
+            using var socket = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.InterNetwork, System.Net.Sockets.SocketType.Dgram, 0);
+            socket.Connect(serverUri.Host, serverUri.Port);
+            if (socket.LocalEndPoint is System.Net.IPEndPoint endPoint)
+                return endPoint.Address.ToString();
+        }
+        catch { }
+        try
+        {
+            foreach (var ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
             {
-                if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
-                    return ip.ToString();
+                if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+                if (ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback) continue;
+                foreach (var addr in ni.GetIPProperties().UnicastAddresses)
+                {
+                    if (addr.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                        return addr.Address.ToString();
+                }
             }
         }
         catch { }

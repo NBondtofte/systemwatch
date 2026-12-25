@@ -2244,7 +2244,7 @@ try {{
                     var configTmp = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "sw-agent-config.json");
                     var serviceTmp = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "systemwatch-agent.service");
                     System.IO.File.WriteAllText(configTmp, "{\n  \"Logging\": {\n    \"LogLevel\": {\n      \"Default\": \"Information\"\n    }\n  },\n  \"ServerUrl\": \"" + serverUrl + "\",\n  \"ReportIntervalMinutes\": \"30\",\n  \"HeartbeatIntervalSeconds\": \"60\"\n}");
-                    System.IO.File.WriteAllText(serviceTmp, "[Unit]\nDescription=SystemWatch Agent\nAfter=network.target\n[Service]\nExecStart=/opt/systemwatch-agent/SystemWatch.Agent\nRestart=on-failure\nRestartSec=10\n[Install]\nWantedBy=multi-user.target\n");
+                    System.IO.File.WriteAllText(serviceTmp, "[Unit]\nDescription=SystemWatch Agent\nAfter=network.target\n\n[Service]\nExecStart=/opt/systemwatch-agent/SystemWatch.Agent\nWorkingDirectory=/opt/systemwatch-agent\nRestart=on-failure\nRestartSec=10\n\n[Install]\nWantedBy=multi-user.target\n");
 
                     var scpResult = RunLocalShell("scp", $"-o StrictHostKeyChecking=no {sshKeyArg}\"{tarPath}\" \"{configTmp}\" \"{serviceTmp}\" {sshUser}@{ip}:/tmp/");
                     if (!scpResult.success) return (false, "", $"SCP failed: {scpResult.error}");

@@ -19,4 +19,9 @@
     <ProjectReference Include="..\SystemWatch.Core\SystemWatch.Core.csproj" />
     <ProjectReference Include="..\SystemWatch.Shared\SystemWatch.Shared.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <Content Update="appsettings.json" CopyToPublishDirectory="Never" />
+    <Content Update="appsettings.Development.json" CopyToPublishDirectory="Never" />
+  </ItemGroup>
 </Project>
