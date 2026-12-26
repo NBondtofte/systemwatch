@@ -75,6 +75,19 @@ public class Worker : BackgroundService
         var hostname = Environment.MachineName;
         var osType = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsLinux() ? "Linux" : "Unknown";
         var osVersion = Environment.OSVersion.VersionString;
+        if (OperatingSystem.IsLinux())
+        {
+            try
+            {
+                var osRelease = File.ReadAllText("/etc/os-release");
+                var prettyName = osRelease.Split('\n')
+                    .FirstOrDefault(l => l.StartsWith("PRETTY_NAME="))
+                    ?.Split('=', 2)[1].Trim('"');
+                if (!string.IsNullOrEmpty(prettyName))
+                    osVersion = prettyName;
+            }
+            catch { }
+        }
 
         while (true)
         {

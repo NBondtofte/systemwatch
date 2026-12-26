@@ -2250,7 +2250,8 @@ try {{
                     if (!scpResult.success) return (false, "", $"SCP failed: {scpResult.error}");
 
                     Report("Step 3/5: Extracting and configuring agent...");
-                    var installScript = $"{sudo}mkdir -p /opt/systemwatch-agent && {sudo}tar xzf /tmp/SystemWatchAgent.tar.gz -C /opt/systemwatch-agent && {sudo}chmod +x /opt/systemwatch-agent/SystemWatch.Agent && {sudo}cp /tmp/sw-agent-config.json /opt/systemwatch-agent/appsettings.json && {sudo}cp /tmp/systemwatch-agent.service /etc/systemd/system/systemwatch-agent.service && {sudo}systemctl daemon-reload && {sudo}systemctl enable systemwatch-agent && {sudo}systemctl restart systemwatch-agent && rm -f /tmp/SystemWatchAgent.tar.gz /tmp/sw-agent-config.json /tmp/systemwatch-agent.service && echo DEPLOY_OK";
+                    var tarFilename = System.IO.Path.GetFileName(tarPath);
+                    var installScript = $"{sudo}mkdir -p /opt/systemwatch-agent && {sudo}tar xzf /tmp/{tarFilename} -C /opt/systemwatch-agent && {sudo}chmod +x /opt/systemwatch-agent/SystemWatch.Agent && {sudo}cp /tmp/sw-agent-config.json /opt/systemwatch-agent/appsettings.json && {sudo}cp /tmp/systemwatch-agent.service /etc/systemd/system/systemwatch-agent.service && {sudo}systemctl daemon-reload && {sudo}systemctl enable systemwatch-agent && {sudo}systemctl restart systemwatch-agent && rm -f /tmp/{tarFilename} /tmp/sw-agent-config.json /tmp/systemwatch-agent.service && echo DEPLOY_OK";
                     Report("Step 4/5: Installing and starting service...");
                     var sshResult = RunLocalShell("ssh", $"{sshArgs} \"{installScript}\"");
                     try { System.IO.File.Delete(configTmp); System.IO.File.Delete(serviceTmp); } catch { }
