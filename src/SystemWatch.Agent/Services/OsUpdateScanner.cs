@@ -19,7 +19,7 @@ public static class OsUpdateScanner
             var osRelease = "";
             try { osRelease = File.ReadAllText("/etc/os-release"); } catch { }
             var name = ExtractField(osRelease, "PRETTY_NAME") ?? "Linux";
-            var version = ExtractField(osRelease, "VERSION_ID") ?? "";
+            var version = ExtractField(osRelease, "PRETTY_NAME") ?? ExtractField(osRelease, "VERSION_ID") ?? "";
             var kernel = RunCommand("uname", "-r");
             return (name, version, kernel.Trim());
         }

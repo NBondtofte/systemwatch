@@ -190,6 +190,56 @@ public class Worker : BackgroundService
         }
         catch (Exception ex) { _logger.LogError(ex, "Failed to report third-party updates"); }
 
+        // Docker
+        try
+        {
+            if (DockerScanner.IsDockerInstalled())
+            {
+                var dockerReport = new DockerReport
+                {
+                    AgentId = _agentId,
+                    DockerInstalled = true,
+                    DockerVersion = DockerScanner.GetDockerVersion()
+                };
+                foreach (var img in DockerScanner.GetImages())
+                {
+                    dockerReport.Images.Add(new DockerImageInfo
+                    {
+                        Repository = img.Repository,
+                        Tag = img.Tag,
+                        ImageId = img.ImageId,
+                        Digest = img.LocalDigest,
+                        Created = img.Created,
+                        Size = img.Size
+                    });
+                }
+                foreach (var c in DockerScanner.GetContainers())
+                {
+                    dockerReport.Containers.Add(new DockerContainerInfo
+                    {
+                        ContainerId = c.ContainerId,
+                        Name = c.Name,
+                        Image = c.Image,
+                        Status = c.Status,
+                        Ports = c.Ports,
+                        Created = c.Created
+                    });
+                }
+                await _client!.ReportDockerAsync(dockerReport, cancellationToken: ct);
+                _logger.LogInformation("Reported Docker: {Images} images, {Containers} containers",
+                    dockerReport.Images.Count, dockerReport.Containers.Count);
+            }
+            else
+            {
+                await _client!.ReportDockerAsync(new DockerReport
+                {
+                    AgentId = _agentId,
+                    DockerInstalled = false
+                }, cancellationToken: ct);
+            }
+        }
+        catch (Exception ex) { _logger.LogError(ex, "Failed to report Docker info"); }
+
         // OTel Collector
         try
         {

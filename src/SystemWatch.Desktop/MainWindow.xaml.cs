@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using System.Formats.Tar;
 
 namespace SystemWatch.Desktop;
 
@@ -518,6 +519,25 @@ public partial class MainWindow : Window
             OtelStatus.Text = "—";
             OtelConfigPath.Text = "—";
             OtelConfigEditor.Text = "";
+        }
+
+        // Docker
+        var dockerInfo = _db.GetDockerInfo(machine.AgentId);
+        if (dockerInfo.DockerInstalled)
+        {
+            DockerVersionLabel.Text = dockerInfo.DockerVersion;
+            DockerImageCount.Text = $"{dockerInfo.Images.Count} images, {dockerInfo.Containers.Count} containers";
+            DockerImagesGrid.ItemsSource = dockerInfo.Images;
+            DockerContainersGrid.ItemsSource = dockerInfo.Containers;
+            DockerTab.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            DockerVersionLabel.Text = "Docker not installed";
+            DockerImageCount.Text = "";
+            DockerImagesGrid.ItemsSource = null;
+            DockerContainersGrid.ItemsSource = null;
+            DockerTab.Visibility = Visibility.Collapsed;
         }
 
         var machineCommands = _db.GetRecentCommands(50)
@@ -2538,6 +2558,314 @@ try {{
         }
         catch { }
         return "localhost";
+    }
+
+    // ── Docker ──
+
+    private async void DockerCheckUpdates_Click(object sender, RoutedEventArgs e)
+    {
+        var selected = MachineGrid.SelectedItem as MachineInfo;
+        if (selected == null) return;
+
+        var dockerInfo = _db.GetDockerInfo(selected.AgentId);
+        if (!dockerInfo.DockerInstalled || dockerInfo.Images.Count == 0)
+        {
+            System.Windows.MessageBox.Show("No Docker images to check.", "Docker", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        DockerVersionLabel.Text = "Checking for updates...";
+        var images = dockerInfo.Images.ToList();
+
+        await Task.Run(async () =>
+        {
+            foreach (var img in images)
+            {
+                if (img.Tag == "<none>" || string.IsNullOrEmpty(img.Repository)) continue;
+                try
+                {
+                    var remoteDigest = await GetDockerHubDigest(img.Repository, img.Tag);
+                    img.RemoteDigest = remoteDigest;
+                }
+                catch { img.RemoteDigest = ""; }
+            }
+        });
+
+        Dispatcher.Invoke(() =>
+        {
+            DockerImagesGrid.ItemsSource = null;
+            DockerImagesGrid.ItemsSource = images;
+            var updatesAvailable = images.Count(i => i.UpdateAvailable);
+            DockerVersionLabel.Text = dockerInfo.DockerVersion;
+            DockerImageCount.Text = updatesAvailable > 0
+                ? $"{dockerInfo.Images.Count} images, {updatesAvailable} update(s) available"
+                : $"{dockerInfo.Images.Count} images — all up to date";
+        });
+    }
+
+    private async Task<string> GetDockerHubDigest(string repository, string tag)
+    {
+        var repo = repository.Contains('/') ? repository : $"library/{repository}";
+        var tokenUrl = $"https://auth.docker.io/token?service=registry.docker.io&scope=repository:{repo}:pull";
+        var tokenResponse = await _http.GetStringAsync(tokenUrl);
+        var tokenDoc = System.Text.Json.JsonDocument.Parse(tokenResponse);
+        var token = tokenDoc.RootElement.GetProperty("token").GetString();
+
+        var manifestUrl = $"https://registry-1.docker.io/v2/{repo}/manifests/{tag}";
+        var request = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Head, manifestUrl);
+        request.Headers.Add("Authorization", $"Bearer {token}");
+        request.Headers.Add("Accept", "application/vnd.docker.distribution.manifest.v2+json");
+        request.Headers.Add("Accept", "application/vnd.oci.image.index.v1+json");
+
+        var response = await _http.SendAsync(request);
+        if (response.Headers.TryGetValues("Docker-Content-Digest", out var digests))
+            return digests.First();
+        return "";
+    }
+
+    private async void DockerPullSelected_Click(object sender, RoutedEventArgs e)
+    {
+        var selected = MachineGrid.SelectedItem as MachineInfo;
+        if (selected == null) return;
+
+        var images = DockerImagesGrid.ItemsSource as IEnumerable<DockerImageModel>;
+        if (images == null) return;
+
+        var toPull = images.Where(i => i.IsSelected).ToList();
+        if (toPull.Count == 0)
+        {
+            System.Windows.MessageBox.Show("Select images with checkbox to pull.", "Docker", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var localIp = GetLocalIp();
+
+        foreach (var img in toPull)
+        {
+            try
+            {
+                img.UpdateStatus = "Downloading on manager...";
+                img.UpdateStatusColor = "#e5a84b";
+                DockerImagesGrid.Items.Refresh();
+
+                var tarPath = await DownloadDockerImageAsync(img.Repository, img.Tag, status =>
+                {
+                    Dispatcher.Invoke(() =>
+                    {
+                        img.UpdateStatus = status;
+                        DockerImagesGrid.Items.Refresh();
+                    });
+                });
+
+                if (tarPath == null)
+                {
+                    img.UpdateStatus = "Download failed";
+                    img.UpdateStatusColor = "#ff5555";
+                    DockerImagesGrid.Items.Refresh();
+                    continue;
+                }
+
+                var fileName = System.IO.Path.GetFileName(tarPath);
+                var downloadUrl = $"http://{localIp}:5001/agent-update/{fileName}";
+
+                var payload = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    download_url = downloadUrl,
+                    image = img.FullName
+                });
+                var cmd = new PendingCommand
+                {
+                    AgentId = selected.AgentId,
+                    CommandType = "docker_load",
+                    Payload = payload,
+                    TargetHostname = selected.Hostname
+                };
+                _db.AddCommand(cmd);
+
+                img.UpdateStatus = "Sent to agent";
+                img.UpdateStatusColor = "#6b9fff";
+                DockerImagesGrid.Items.Refresh();
+            }
+            catch (Exception ex)
+            {
+                img.UpdateStatus = $"Error: {ex.Message.Split('\n')[0]}";
+                img.UpdateStatusColor = "#ff5555";
+                DockerImagesGrid.Items.Refresh();
+            }
+        }
+
+        RefreshActivityLog();
+    }
+
+    private async Task<string?> DownloadDockerImageAsync(string repository, string tag, Action<string>? progress = null)
+    {
+        var repo = repository.Contains('/') ? repository : $"library/{repository}";
+        var safeImageName = $"docker-{repository.Replace('/', '_').Replace(':', '_')}-{tag}.tar";
+        var tarPath = System.IO.Path.Combine(_updateDir, safeImageName);
+
+        if (System.IO.File.Exists(tarPath))
+        {
+            progress?.Invoke("Using cached image");
+            return tarPath;
+        }
+
+        var tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "SystemWatchDocker", Guid.NewGuid().ToString("N"));
+        System.IO.Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            // 1. Auth
+            progress?.Invoke("Authenticating with Docker Hub...");
+            var tokenUrl = $"https://auth.docker.io/token?service=registry.docker.io&scope=repository:{repo}:pull";
+            var tokenResponse = await _http.GetStringAsync(tokenUrl);
+            var tokenDoc = System.Text.Json.JsonDocument.Parse(tokenResponse);
+            var token = tokenDoc.RootElement.GetProperty("token").GetString()!;
+
+            // 2. Get manifest (handle manifest list for multi-arch images)
+            progress?.Invoke("Fetching manifest...");
+            var manifestJson = await GetDockerManifestContent(repo, tag, token);
+            if (manifestJson == null) return null;
+
+            var manifest = System.Text.Json.JsonDocument.Parse(manifestJson);
+
+            // Handle manifest list (multi-platform)
+            if (manifest.RootElement.TryGetProperty("manifests", out var manifestList))
+            {
+                string? platformDigest = null;
+                foreach (var m in manifestList.EnumerateArray())
+                {
+                    if (m.TryGetProperty("platform", out var platform))
+                    {
+                        var os = platform.TryGetProperty("os", out var o) ? o.GetString() : "";
+                        var arch = platform.TryGetProperty("architecture", out var a) ? a.GetString() : "";
+                        if (os == "linux" && arch == "amd64")
+                        {
+                            platformDigest = m.GetProperty("digest").GetString();
+                            break;
+                        }
+                    }
+                }
+                if (platformDigest == null) { progress?.Invoke("No linux/amd64 manifest found"); return null; }
+
+                manifestJson = await GetDockerManifestContent(repo, platformDigest, token);
+                if (manifestJson == null) return null;
+                manifest.Dispose();
+                manifest = System.Text.Json.JsonDocument.Parse(manifestJson);
+            }
+
+            // 3. Download config blob
+            var configDigest = manifest.RootElement.GetProperty("config").GetProperty("digest").GetString()!;
+            var configHash = configDigest.Replace("sha256:", "");
+            var configPath = System.IO.Path.Combine(tempDir, $"{configHash}.json");
+            progress?.Invoke("Downloading config...");
+            await DownloadDockerBlob(repo, configDigest, token, configPath);
+
+            // 4. Download layer blobs
+            var layers = manifest.RootElement.GetProperty("layers");
+            var layerIds = new List<string>();
+            int layerIndex = 0;
+            int totalLayers = layers.GetArrayLength();
+
+            foreach (var layer in layers.EnumerateArray())
+            {
+                layerIndex++;
+                var layerDigest = layer.GetProperty("digest").GetString()!;
+                var layerSize = layer.GetProperty("size").GetInt64();
+                var sizeMB = layerSize / (1024 * 1024);
+                progress?.Invoke($"Downloading layer {layerIndex}/{totalLayers} ({sizeMB}MB)...");
+
+                var layerId = layerDigest.Replace("sha256:", "");
+                layerIds.Add(layerId);
+
+                var layerDir = System.IO.Path.Combine(tempDir, layerId);
+                System.IO.Directory.CreateDirectory(layerDir);
+                await DownloadDockerBlob(repo, layerDigest, token, System.IO.Path.Combine(layerDir, "layer.tar"));
+                System.IO.File.WriteAllText(System.IO.Path.Combine(layerDir, "VERSION"), "1.0");
+
+                var parentId = layerIndex > 1 ? layerIds[layerIndex - 2] : "";
+                var layerMeta = parentId != ""
+                    ? $"{{\"id\":\"{layerId}\",\"parent\":\"{parentId}\"}}"
+                    : $"{{\"id\":\"{layerId}\"}}";
+                System.IO.File.WriteAllText(System.IO.Path.Combine(layerDir, "json"), layerMeta);
+            }
+
+            // 5. Create manifest.json + repositories
+            var layerEntries = layerIds.Select(id => $"{id}/layer.tar").ToArray();
+            var dockerManifest = $"[{{\"Config\":\"{configHash}.json\",\"RepoTags\":[\"{repository}:{tag}\"],\"Layers\":[{string.Join(",", layerEntries.Select(l => $"\"{l}\""))}]}}]";
+            System.IO.File.WriteAllText(System.IO.Path.Combine(tempDir, "manifest.json"), dockerManifest);
+
+            var repositories = $"{{\"{repository}\":{{\"{tag}\":\"{layerIds.Last()}\"}}}}";
+            System.IO.File.WriteAllText(System.IO.Path.Combine(tempDir, "repositories"), repositories);
+
+            // 6. Create tar archive
+            progress?.Invoke("Creating image archive...");
+            using (var fs = System.IO.File.Create(tarPath))
+            using (var tarWriter = new TarWriter(fs, leaveOpen: false))
+            {
+                await AddFileToTar(tarWriter, "manifest.json", System.IO.Path.Combine(tempDir, "manifest.json"));
+                await AddFileToTar(tarWriter, "repositories", System.IO.Path.Combine(tempDir, "repositories"));
+                await AddFileToTar(tarWriter, $"{configHash}.json", configPath);
+
+                for (int li = 0; li < layerIds.Count; li++)
+                {
+                    progress?.Invoke($"Packing layer {li + 1}/{layerIds.Count}...");
+                    var layerDir = System.IO.Path.Combine(tempDir, layerIds[li]);
+                    await AddFileToTar(tarWriter, $"{layerIds[li]}/VERSION", System.IO.Path.Combine(layerDir, "VERSION"));
+                    await AddFileToTar(tarWriter, $"{layerIds[li]}/json", System.IO.Path.Combine(layerDir, "json"));
+                    await AddFileToTar(tarWriter, $"{layerIds[li]}/layer.tar", System.IO.Path.Combine(layerDir, "layer.tar"));
+                }
+            }
+
+            manifest.Dispose();
+            progress?.Invoke("Image cached on manager");
+            return tarPath;
+        }
+        catch
+        {
+            if (System.IO.File.Exists(tarPath)) System.IO.File.Delete(tarPath);
+            throw;
+        }
+        finally
+        {
+            try { System.IO.Directory.Delete(tempDir, true); } catch { }
+        }
+    }
+
+    private async Task<string?> GetDockerManifestContent(string repo, string reference, string token)
+    {
+        var url = $"https://registry-1.docker.io/v2/{repo}/manifests/{reference}";
+        var request = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, url);
+        request.Headers.Add("Authorization", $"Bearer {token}");
+        request.Headers.Add("Accept", "application/vnd.docker.distribution.manifest.v2+json");
+        request.Headers.Add("Accept", "application/vnd.docker.distribution.manifest.list.v2+json");
+        request.Headers.Add("Accept", "application/vnd.oci.image.index.v1+json");
+        request.Headers.Add("Accept", "application/vnd.oci.image.manifest.v1+json");
+        var response = await _http.SendAsync(request);
+        if (!response.IsSuccessStatusCode) return null;
+        return await response.Content.ReadAsStringAsync();
+    }
+
+    private async Task DownloadDockerBlob(string repo, string digest, string token, string outputPath)
+    {
+        var url = $"https://registry-1.docker.io/v2/{repo}/blobs/{digest}";
+        var request = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, url);
+        request.Headers.Add("Authorization", $"Bearer {token}");
+        var response = await _http.SendAsync(request, System.Net.Http.HttpCompletionOption.ResponseHeadersRead);
+        response.EnsureSuccessStatusCode();
+        using var stream = await response.Content.ReadAsStreamAsync();
+        using var fs = System.IO.File.Create(outputPath);
+        await stream.CopyToAsync(fs);
+    }
+
+    private async Task AddFileToTar(TarWriter writer, string entryName, string sourceFile)
+    {
+        var fi = new System.IO.FileInfo(sourceFile);
+        var entry = new PaxTarEntry(TarEntryType.RegularFile, entryName)
+        {
+            DataStream = System.IO.File.OpenRead(sourceFile)
+        };
+        await writer.WriteEntryAsync(entry);
+        entry.DataStream?.Dispose();
     }
 
     protected override void OnClosed(EventArgs e)

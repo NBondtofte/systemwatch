@@ -19,6 +19,8 @@ public class MachineInfo
     public int? CredentialId { get; set; }
     public string CredentialName { get; set; } = string.Empty;
     public OtelCollectorInfo? OtelCollector { get; set; }
+    public bool DockerInstalled { get; set; }
+    public string DockerVersion { get; set; } = string.Empty;
 
     public int InstalledCount => InstalledSoftware.Count;
     public int MissingCount => AvailableUpdates.Count;
@@ -129,6 +131,9 @@ public class PendingCommand
         "shutdown_machine" => "Shutdown Machine",
         "run_powershell" => "Remote Script",
         "update_third_party" => "Update 3rd Party App",
+        "docker_pull" => "Docker Pull",
+        "docker_load" => "Docker Load Image",
+        "docker_restart_container" => "Docker Restart Container",
         _ => CommandType
     };
     public string TimeDisplay => CreatedAt.ToLocalTime().ToString("HH:mm:ss");
@@ -226,6 +231,55 @@ public enum CommandStatus
     Running,
     Completed,
     Failed
+}
+
+public class DockerImageModel
+{
+    public string Repository { get; set; } = string.Empty;
+    public string Tag { get; set; } = string.Empty;
+    public string ImageId { get; set; } = string.Empty;
+    public string LocalDigest { get; set; } = string.Empty;
+    public string RemoteDigest { get; set; } = string.Empty;
+    public string Created { get; set; } = string.Empty;
+    public string Size { get; set; } = string.Empty;
+    public bool UpdateAvailable => !string.IsNullOrEmpty(RemoteDigest) && RemoteDigest != LocalDigest;
+
+    private string? _updateStatus;
+    public string UpdateStatus
+    {
+        get => _updateStatus ?? (string.IsNullOrEmpty(RemoteDigest) ? "Unknown"
+            : UpdateAvailable ? "Update Available" : "Up to date");
+        set => _updateStatus = value;
+    }
+
+    private string? _updateStatusColor;
+    public string UpdateStatusColor
+    {
+        get => _updateStatusColor ?? (UpdateAvailable ? "#f59e0b" : "#22c55e");
+        set => _updateStatusColor = value;
+    }
+    public string FullName => string.IsNullOrEmpty(Tag) || Tag == "<none>" ? Repository : $"{Repository}:{Tag}";
+    public bool IsSelected { get; set; }
+}
+
+public class DockerContainerModel
+{
+    public string ContainerId { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Image { get; set; } = string.Empty;
+    public string Status { get; set; } = string.Empty;
+    public string Ports { get; set; } = string.Empty;
+    public string Created { get; set; } = string.Empty;
+    public bool IsRunning => Status.StartsWith("Up", StringComparison.OrdinalIgnoreCase);
+    public string StatusColor => IsRunning ? "#22c55e" : "#ef4444";
+}
+
+public class DockerInfoModel
+{
+    public bool DockerInstalled { get; set; }
+    public string DockerVersion { get; set; } = string.Empty;
+    public List<DockerImageModel> Images { get; set; } = new();
+    public List<DockerContainerModel> Containers { get; set; } = new();
 }
 
 public class StoredCredential

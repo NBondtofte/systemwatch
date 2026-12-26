@@ -25,6 +25,9 @@ public static class CommandExecutor
             "shutdown_machine" => ShutdownMachine(),
             "run_powershell" => RunPowerShell(payload),
             "update_third_party" => UpdateThirdPartyApp(payload),
+            "docker_pull" => DockerPull(payload),
+            "docker_load" => DockerLoad(payload),
+            "docker_restart_container" => DockerRestartContainer(payload),
             _ => (false, "", $"Unknown command type: {commandType}")
         };
     }
@@ -599,6 +602,51 @@ try {{
         }
 
         return (false, "", "Unsupported OS");
+    }
+
+    private static (bool, string, string) DockerPull(string payload)
+    {
+        var options = JsonSerializer.Deserialize<JsonElement>(payload);
+        var image = options.TryGetProperty("image", out var img) ? img.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(image))
+            return (false, "", "image required");
+        return RunShell("docker", $"pull {image}");
+    }
+
+    private static (bool, string, string) DockerLoad(string payload)
+    {
+        var options = JsonSerializer.Deserialize<JsonElement>(payload);
+        var downloadUrl = options.TryGetProperty("download_url", out var u) ? u.GetString() ?? "" : "";
+        var image = options.TryGetProperty("image", out var img) ? img.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(downloadUrl))
+            return (false, "", "download_url required");
+
+        var tempFile = Path.Combine(Path.GetTempPath(), $"docker-image-{Guid.NewGuid():N}.tar");
+        try
+        {
+            var dlResult = RunShell(RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "powershell" : "wget",
+                RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+                    ? $"-NoProfile -Command \"Invoke-WebRequest -Uri '{downloadUrl}' -OutFile '{tempFile}'\""
+                    : $"-O {tempFile} '{downloadUrl}'");
+            if (!dlResult.success && !File.Exists(tempFile))
+                return (false, "", $"Download failed: {dlResult.error}");
+
+            var loadResult = RunShell("docker", $"load -i \"{tempFile}\"");
+            return loadResult;
+        }
+        finally
+        {
+            try { if (File.Exists(tempFile)) File.Delete(tempFile); } catch { }
+        }
+    }
+
+    private static (bool, string, string) DockerRestartContainer(string payload)
+    {
+        var options = JsonSerializer.Deserialize<JsonElement>(payload);
+        var container = options.TryGetProperty("container", out var c) ? c.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(container))
+            return (false, "", "container name/id required");
+        return RunShell("docker", $"restart {container}");
     }
 
     private static (bool, string, string) RunCustomCommand(string payload)

@@ -14,6 +14,7 @@ service AgentHub {
   rpc GetPendingCommands (CommandRequest) returns (CommandResponse);
   rpc ReportCommandResult (CommandResultReport) returns (ReportResponse);
   rpc ReportCommandProgress (CommandProgressReport) returns (ReportResponse);
+  rpc ReportDocker (DockerReport) returns (ReportResponse);
 }
 
 message RegisterRequest {
@@ -123,4 +124,30 @@ message CommandProgressReport {
   string agent_id = 1;
   string command_id = 2;
   string progress = 3;
+}
+
+message DockerReport {
+  string agent_id = 1;
+  bool docker_installed = 2;
+  string docker_version = 3;
+  repeated DockerImageInfo images = 4;
+  repeated DockerContainerInfo containers = 5;
+}
+
+message DockerImageInfo {
+  string repository = 1;
+  string tag = 2;
+  string image_id = 3;
+  string digest = 4;
+  string created = 5;
+  string size = 6;
+}
+
+message DockerContainerInfo {
+  string container_id = 1;
+  string name = 2;
+  string image = 3;
+  string status = 4;
+  string ports = 5;
+  string created = 6;
 }

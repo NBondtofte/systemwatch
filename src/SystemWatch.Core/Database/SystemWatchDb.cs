@@ -151,6 +151,49 @@ public class SystemWatchDb
             );
             """;
         createCreds.ExecuteNonQuery();
+
+        var createDocker = conn.CreateCommand();
+        createDocker.CommandText = """
+            CREATE TABLE IF NOT EXISTS DockerImages (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                AgentId TEXT NOT NULL,
+                Repository TEXT NOT NULL,
+                Tag TEXT NOT NULL DEFAULT 'latest',
+                ImageId TEXT,
+                Digest TEXT,
+                Created TEXT,
+                Size TEXT,
+                FOREIGN KEY (AgentId) REFERENCES Machines(AgentId)
+            );
+            CREATE TABLE IF NOT EXISTS DockerContainers (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                AgentId TEXT NOT NULL,
+                ContainerId TEXT NOT NULL,
+                Name TEXT NOT NULL,
+                Image TEXT NOT NULL,
+                Status TEXT,
+                Ports TEXT,
+                Created TEXT,
+                FOREIGN KEY (AgentId) REFERENCES Machines(AgentId)
+            );
+            """;
+        createDocker.ExecuteNonQuery();
+
+        try
+        {
+            var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE Machines ADD COLUMN DockerInstalled INTEGER NOT NULL DEFAULT 0";
+            alter.ExecuteNonQuery();
+        }
+        catch { }
+
+        try
+        {
+            var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE Machines ADD COLUMN DockerVersion TEXT NOT NULL DEFAULT ''";
+            alter.ExecuteNonQuery();
+        }
+        catch { }
     }
 
     public void AddCredential(StoredCredential cred)
@@ -338,7 +381,7 @@ public class SystemWatchDb
         using var conn = new SqliteConnection(_connectionString);
         conn.Open();
         var cmd = conn.CreateCommand();
-        cmd.CommandText = @"SELECT m.AgentId, m.Hostname, m.OsType, m.OsVersion, m.IpAddress, m.AgentVersion, m.LastSeen, m.RebootPending, m.WingetAvailable, m.CredentialId, c.Name
+        cmd.CommandText = @"SELECT m.AgentId, m.Hostname, m.OsType, m.OsVersion, m.IpAddress, m.AgentVersion, m.LastSeen, m.RebootPending, m.WingetAvailable, m.CredentialId, c.Name, m.DockerInstalled, m.DockerVersion
             FROM Machines m LEFT JOIN Credentials c ON m.CredentialId = c.Id";
 
         var machines = new List<MachineInfo>();
@@ -357,7 +400,9 @@ public class SystemWatchDb
                 RebootPending = !reader.IsDBNull(7) && reader.GetInt32(7) == 1,
                 WingetAvailable = reader.FieldCount > 8 && !reader.IsDBNull(8) && reader.GetInt32(8) == 1,
                 CredentialId = reader.FieldCount > 9 && !reader.IsDBNull(9) ? reader.GetInt32(9) : null,
-                CredentialName = reader.FieldCount > 10 && !reader.IsDBNull(10) ? reader.GetString(10) : ""
+                CredentialName = reader.FieldCount > 10 && !reader.IsDBNull(10) ? reader.GetString(10) : "",
+                DockerInstalled = reader.FieldCount > 11 && !reader.IsDBNull(11) && reader.GetInt32(11) == 1,
+                DockerVersion = reader.FieldCount > 12 && !reader.IsDBNull(12) ? reader.GetString(12) : ""
             };
             var timeSinceLastSeen = DateTime.UtcNow - machine.LastSeen;
             machine.Status = timeSinceLastSeen.TotalMinutes < 5 ? MachineStatus.Online : MachineStatus.Offline;
@@ -700,7 +745,7 @@ public class SystemWatchDb
         conn.Open();
         using var tx = conn.BeginTransaction();
 
-        foreach (var table in new[] { "Software", "OsUpdates", "ThirdPartyUpdates", "OtelCollectors", "Commands" })
+        foreach (var table in new[] { "Software", "OsUpdates", "ThirdPartyUpdates", "OtelCollectors", "Commands", "DockerImages", "DockerContainers" })
         {
             var cmd = conn.CreateCommand();
             cmd.CommandText = $"DELETE FROM {table} WHERE AgentId = $id";
@@ -714,6 +759,126 @@ public class SystemWatchDb
         delMachine.ExecuteNonQuery();
 
         tx.Commit();
+    }
+
+    public void ReplaceDockerInfo(string agentId, bool dockerInstalled, string dockerVersion, List<DockerImageModel> images, List<DockerContainerModel> containers)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        using var tx = conn.BeginTransaction();
+
+        var updateMachine = conn.CreateCommand();
+        updateMachine.CommandText = "UPDATE Machines SET DockerInstalled = $di, DockerVersion = $dv WHERE AgentId = $id";
+        updateMachine.Parameters.AddWithValue("$di", dockerInstalled ? 1 : 0);
+        updateMachine.Parameters.AddWithValue("$dv", dockerVersion);
+        updateMachine.Parameters.AddWithValue("$id", agentId);
+        updateMachine.ExecuteNonQuery();
+
+        var deleteImages = conn.CreateCommand();
+        deleteImages.CommandText = "DELETE FROM DockerImages WHERE AgentId = $id";
+        deleteImages.Parameters.AddWithValue("$id", agentId);
+        deleteImages.ExecuteNonQuery();
+
+        var deleteContainers = conn.CreateCommand();
+        deleteContainers.CommandText = "DELETE FROM DockerContainers WHERE AgentId = $id";
+        deleteContainers.Parameters.AddWithValue("$id", agentId);
+        deleteContainers.ExecuteNonQuery();
+
+        foreach (var img in images)
+        {
+            var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO DockerImages (AgentId, Repository, Tag, ImageId, Digest, Created, Size)
+                VALUES ($id, $repo, $tag, $imgid, $digest, $created, $size)
+                """;
+            cmd.Parameters.AddWithValue("$id", agentId);
+            cmd.Parameters.AddWithValue("$repo", img.Repository);
+            cmd.Parameters.AddWithValue("$tag", img.Tag);
+            cmd.Parameters.AddWithValue("$imgid", img.ImageId);
+            cmd.Parameters.AddWithValue("$digest", img.LocalDigest);
+            cmd.Parameters.AddWithValue("$created", img.Created);
+            cmd.Parameters.AddWithValue("$size", img.Size);
+            cmd.ExecuteNonQuery();
+        }
+
+        foreach (var c in containers)
+        {
+            var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO DockerContainers (AgentId, ContainerId, Name, Image, Status, Ports, Created)
+                VALUES ($id, $cid, $name, $image, $status, $ports, $created)
+                """;
+            cmd.Parameters.AddWithValue("$id", agentId);
+            cmd.Parameters.AddWithValue("$cid", c.ContainerId);
+            cmd.Parameters.AddWithValue("$name", c.Name);
+            cmd.Parameters.AddWithValue("$image", c.Image);
+            cmd.Parameters.AddWithValue("$status", c.Status);
+            cmd.Parameters.AddWithValue("$ports", c.Ports);
+            cmd.Parameters.AddWithValue("$created", c.Created);
+            cmd.ExecuteNonQuery();
+        }
+
+        tx.Commit();
+    }
+
+    public DockerInfoModel GetDockerInfo(string agentId)
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+
+        var info = new DockerInfoModel();
+
+        var machineCmd = conn.CreateCommand();
+        machineCmd.CommandText = "SELECT DockerInstalled, DockerVersion FROM Machines WHERE AgentId = $id";
+        machineCmd.Parameters.AddWithValue("$id", agentId);
+        using (var r = machineCmd.ExecuteReader())
+        {
+            if (r.Read())
+            {
+                info.DockerInstalled = r.GetInt32(0) == 1;
+                info.DockerVersion = r.IsDBNull(1) ? "" : r.GetString(1);
+            }
+        }
+
+        var imgCmd = conn.CreateCommand();
+        imgCmd.CommandText = "SELECT Repository, Tag, ImageId, Digest, Created, Size FROM DockerImages WHERE AgentId = $id";
+        imgCmd.Parameters.AddWithValue("$id", agentId);
+        using (var r = imgCmd.ExecuteReader())
+        {
+            while (r.Read())
+            {
+                info.Images.Add(new DockerImageModel
+                {
+                    Repository = r.GetString(0),
+                    Tag = r.IsDBNull(1) ? "" : r.GetString(1),
+                    ImageId = r.IsDBNull(2) ? "" : r.GetString(2),
+                    LocalDigest = r.IsDBNull(3) ? "" : r.GetString(3),
+                    Created = r.IsDBNull(4) ? "" : r.GetString(4),
+                    Size = r.IsDBNull(5) ? "" : r.GetString(5)
+                });
+            }
+        }
+
+        var cCmd = conn.CreateCommand();
+        cCmd.CommandText = "SELECT ContainerId, Name, Image, Status, Ports, Created FROM DockerContainers WHERE AgentId = $id";
+        cCmd.Parameters.AddWithValue("$id", agentId);
+        using (var r = cCmd.ExecuteReader())
+        {
+            while (r.Read())
+            {
+                info.Containers.Add(new DockerContainerModel
+                {
+                    ContainerId = r.GetString(0),
+                    Name = r.IsDBNull(1) ? "" : r.GetString(1),
+                    Image = r.IsDBNull(2) ? "" : r.GetString(2),
+                    Status = r.IsDBNull(3) ? "" : r.GetString(3),
+                    Ports = r.IsDBNull(4) ? "" : r.GetString(4),
+                    Created = r.IsDBNull(5) ? "" : r.GetString(5)
+                });
+            }
+        }
+
+        return info;
     }
 
     public List<PendingCommand> GetRecentCommands(int limit = 50)

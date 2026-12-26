@@ -162,4 +162,32 @@ public class AgentHubService : AgentHub.AgentHubBase
 
         return Task.FromResult(new ReportResponse { Success = true, Message = "Progress updated" });
     }
+
+    public override Task<ReportResponse> ReportDocker(DockerReport request, ServerCallContext context)
+    {
+        var images = request.Images.Select(i => new DockerImageModel
+        {
+            Repository = i.Repository,
+            Tag = i.Tag,
+            ImageId = i.ImageId,
+            LocalDigest = i.Digest,
+            Created = i.Created,
+            Size = i.Size
+        }).ToList();
+
+        var containers = request.Containers.Select(c => new DockerContainerModel
+        {
+            ContainerId = c.ContainerId,
+            Name = c.Name,
+            Image = c.Image,
+            Status = c.Status,
+            Ports = c.Ports,
+            Created = c.Created
+        }).ToList();
+
+        _db.ReplaceDockerInfo(request.AgentId, request.DockerInstalled, request.DockerVersion, images, containers);
+        _db.UpdateLastSeen(request.AgentId);
+
+        return Task.FromResult(new ReportResponse { Success = true, Message = $"Docker: {images.Count} images, {containers.Count} containers" });
+    }
 }
